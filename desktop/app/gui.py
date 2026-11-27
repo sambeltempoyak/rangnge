@@ -2069,6 +2069,8 @@ class MainWindow(QMainWindow):
                 extra["num_speakers"] = int(req["speakers"])
             if req.get("speakers") == "none":
                 extra["diarize"] = False
+            if req.get("mode") == "speakers":          # words came from elsewhere: only find voices
+                extra["relabel_only"] = True
             self.queue.append((audio, extra))
             self.engine_busy.add(str(audio))
             who = req.get("by") or "a shared folder"
