@@ -1,0 +1,87 @@
+name: Windows app
+
+# Builds Rangnge.exe on a GitHub Windows machine, tests that the speech and speaker parts
+# really load and run there, and publishes a zip on the Releases page.
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: desktop/requirements.txt
+
+      - name: Install parts (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Intel OpenVINO (optional: Arc graphics / NPU)
+        continue-on-error: true
+        run: pip install openvino-genai==2026.4.1.0
+
+      - name: Quick test of the Python code
+        run: |
+          pip install pytest
+          python -m pytest -q tests
+
+      - name: Build Rangnge.exe
+        run: python build.py --no-shortcut
+
+      - name: Self-test inside the built app
+        run: |
+          $exe = "dist\Rangnge\Rangnge.exe"
+          Start-Process $exe -ArgumentList "--selftest" -Wait
+          Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav" -OutFile four.wav
+          Start-Process $exe -ArgumentList "--selftest-full", "$PWD\four.wav" -Wait
+          $r = Get-Content "$env:LOCALAPPDATA\Rangnge\selftest.txt" -Raw
+          Write-Host $r
+          if ($r -notmatch "OK faster-whisper" -or $r -notmatch "FULL OK") { throw "self-test failed" }
+
+      - name: Pack the zip
+        id: pack
+        run: |
+          $v = (Get-Content installer\VERSION.txt -Raw).Trim()
+          $zip = "Rangnge-$v-windows.zip"
+          Compress-Archive -Path dist\Rangnge -DestinationPath $zip -CompressionLevel Optimal
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host ("{0:N0} MB" -f ((Get-Item $zip).Length / 1MB))
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rangnge-windows
+          path: desktop/${{ steps.pack.outputs.zip }}
+          retention-days: 14
+
+      - name: Publish on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.pack.outputs.version }}"
+          $zip = "${{ steps.pack.outputs.zip }}"
+          $notes = "Windows app. Download the zip, unzip it, double-click 'Install Rangnge.bat'. Built from $env:GITHUB_SHA."
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $zip --title "Rangnge $tag" --notes $notes
+          } else {
+            gh release upload $tag $zip --clobber
+            gh release edit $tag --notes $notes
+          }

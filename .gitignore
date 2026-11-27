@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+desktop/build/
+desktop/dist/
+*.spec
+# never commit research data
+*.wav
+*.mp3
+*.m4a
+*.transcript.md
+*.rangnge.json
+rangnge-voices.json
