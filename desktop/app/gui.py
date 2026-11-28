@@ -870,7 +870,6 @@ class MainWindow(QMainWindow):
         self.thread.start()
 
         self.engine_busy: set[str] = set()      # recordings queued from engine mode
-        self.engine_paused = False
         self.voices_cache: dict = {}
         self.monitor = SystemMonitor()
         self.autosave = QTimer(self, singleShot=True, interval=1200, timeout=self.save_current)
@@ -883,8 +882,6 @@ class MainWindow(QMainWindow):
 
         self.mon_timer = QTimer(self, interval=1000, timeout=self.sample_system)
         self.mon_timer.start()
-        self.engine_timer = QTimer(self, interval=30000, timeout=self.engine_scan)
-        self.on_serve_toggle(self.cb_serve.isChecked())
         QTimer.singleShot(400, lambda: migrate_old_models(self.log))
 
         last = self.settings.value("vault", "")
@@ -1304,10 +1301,8 @@ class MainWindow(QMainWindow):
                            "the web app, this computer can do the work. Add their shared folder to "
                            "“My Drive” in Google Drive, then add it here from your Google Drive for "
                            "desktop drive (for example G:\\My Drive\\Rangnge - Berta)."))
-        self.cb_serve = QCheckBox("Serve as engine for the folders below")
-        self.cb_serve.setChecked(self.settings.value("serve", False, type=bool))
-        self.cb_serve.toggled.connect(self.on_serve_toggle)
-        pl.addWidget(self.cb_serve)
+        pl.addWidget(label("Nothing runs in the background: Rangnge only looks in these folders when you "
+                           "press “Check shared folders now”."))
         self.engine_list = QTableWidget(0, 1)
         self.engine_list.setHorizontalHeaderLabels(["Watched folders"])
         self.engine_list.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -1324,15 +1319,16 @@ class MainWindow(QMainWindow):
         b = QPushButton("− Remove")
         b.clicked.connect(self.remove_engine_folder)
         row.addWidget(b)
-        b = QPushButton("Check now")
-        b.clicked.connect(self.engine_scan)
-        row.addWidget(b)
         pl.addLayout(row)
+        b = QPushButton("Check shared folders now", objectName="primary")
+        b.setToolTip("Look once for recordings people sent to this laptop, and transcribe them")
+        b.clicked.connect(self.engine_scan)
+        pl.addWidget(b)
         self.cb_autoall = QCheckBox("Also transcribe new recordings that arrive without a request")
         self.cb_autoall.setChecked(self.settings.value("engine_auto_all", False, type=bool))
         self.cb_autoall.toggled.connect(lambda v: self.settings.setValue("engine_auto_all", bool(v)))
         pl.addWidget(self.cb_autoall)
-        self.engine_status = label("Engine is off.")
+        self.engine_status = label("Not checked yet.")
         pl.addWidget(self.engine_status)
         pl.addSpacing(8)
         pl.addWidget(label("Recent engine jobs", "section"))
@@ -2035,23 +2031,10 @@ class MainWindow(QMainWindow):
             self.engine_list.removeRow(r)
         self.settings.setValue("engine_folders", self.engine_folders())
 
-    def on_serve_toggle(self, on):
-        self.settings.setValue("serve", bool(on))
-        self.engine_paused = False
-        if on:
-            self.engine_timer.start()
-            self.engine_status.setText("Engine is on: checking the folders every 30 seconds.")
-            QTimer.singleShot(1500, self.engine_scan)
-        else:
-            self.engine_timer.stop()
-            self.engine_status.setText("Engine is off.")
-
     def engine_scan(self):
-        if not self.cb_serve.isChecked() or self.engine_paused:
-            return
         folders = self.engine_folders()
         if not folders:
-            self.engine_status.setText("Engine is on, but no folders are added yet.")
+            self.engine_status.setText("Add a shared folder first.")
             return
         jobs = engine_mode.scan(folders, self.cb_autoall.isChecked())
         queued_paths = {str(p) for p, _ in self.queue} | ({str(self.running)} if self.running else set())
@@ -2077,8 +2060,8 @@ class MainWindow(QMainWindow):
             self.engine_log.appendPlainText(f"{datetime.now():%d %b %H:%M}  queued  {audio.name}  (from {who})")
             new += 1
         stamp = f"{datetime.now():%H:%M}"
-        self.engine_status.setText(f"Engine is on · last check {stamp} · {new} new job(s)"
-                                   if new else f"Engine is on · last check {stamp} · nothing waiting")
+        self.engine_status.setText(f"Checked at {stamp} · {new} recording(s) to transcribe"
+                                   if new else f"Checked at {stamp} · nothing waiting")
         if new:
             self.next_job()
 
@@ -2233,10 +2216,8 @@ class MainWindow(QMainWindow):
         engine_jobs = [p for p, x in self.queue if x.get("from_engine")]
         self.queue.clear()
         self.worker.cancel = True
-        if self.cb_serve.isChecked():
-            self.engine_paused = True
-            self.engine_status.setText("Engine paused (you pressed Stop). Untick and tick "
-                                       "“Serve as engine” to resume.")
+        if engine_jobs or self.engine_busy:
+            self.engine_status.setText("Stopped. Requests stay waiting until you check again.")
         for p in engine_jobs:
             self.engine_busy.discard(str(p))
         self.status.setText("Stopping after the current sentence…")
@@ -2307,7 +2288,7 @@ class MainWindow(QMainWindow):
             return
         else:
             self.log(f"Could not transcribe {Path(audio).name}. (Details in the technical log.)")
-            if not self.engine_busy and not self.cb_serve.isChecked():
+            if not self.engine_busy:
                 QMessageBox.warning(self, APP_NAME, f"Could not transcribe {Path(audio).name}:\n\n{msg}\n\n"
                                     "Use Activity → Open technical log to see the details.")
         self._finish(audio)

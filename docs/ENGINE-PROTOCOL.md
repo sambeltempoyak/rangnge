@@ -68,5 +68,6 @@ tags: [transcript]
    button), or keeps the folder in a shared drive the engine account belongs to.
 2. On the laptop, in Google Drive: *Shared with me* → the folder → **Organise → Add shortcut to My Drive**.
 3. Google Drive for desktop now shows it, e.g. `G:\My Drive\Rangnge - Berta`.
-4. Rangnge desktop → **Engine** → *Add folder…* → tick **Serve as engine**.
-   It checks every 30 seconds and works through queued requests one by one.
+4. Rangnge desktop → **Engine** → *Add folder…*, then press **Check shared folders now** whenever
+   you want to serve requests. Nothing runs in the background: Rangnge reads the folders only when
+   the button is pressed, then works through the waiting requests one by one.

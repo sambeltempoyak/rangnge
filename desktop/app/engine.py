@@ -7,7 +7,8 @@ How it works (no server, no API, no cost):
         <name>.transcript.md     a placeholder that says "status: queued"
   2. Her project folder is shared with the engine owner, who adds it to My Drive.
      Google Drive for desktop makes it an ordinary folder on this laptop.
-  3. Rangnge watches those folders. When it finds a queued request it transcribes,
+  3. When the owner presses "Check shared folders now" (nothing runs in the background),
+     Rangnge looks in those folders. For each queued request it transcribes,
      finds the speakers and rewrites both files *in place*, updating the status as it goes.
   4. Drive syncs the files back; the web app sees "done" and shows the transcript.
 
