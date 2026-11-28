@@ -75,24 +75,28 @@ googleAppId: "1234567890",          // the project NUMBER
 3. Add `https://rangnge.sokola.org` to the client ID's JavaScript origins and the API key's websites.
 
 ## 8. The engine's own sign-in (for Rangnge desktop on your laptop)
-The engine fetches orders itself (no Google Drive for desktop needed). It signs in with **its own
-account** — recommended: a new free Gmail used for nothing else, e.g. `rangnge.engine@gmail.com`.
-That way the key stored on your laptop can never reach your own or Sokola's files.
+The engine fetches orders itself (no Google Drive for desktop needed). It signs in with
+**rezaarlianda@sokola.org** (Ejak's choice, 28 Nov 2026; set in `web/config.js` → `engines`).
 
-1. Make the Gmail account. Put its address in `web/config.js` → `engines` (or tell Claude).
-2. Consent screen → **Test users**: add the engine Gmail too.
-3. **Data access / Scopes**: add `.../auth/drive` (full Drive). Google marks it "restricted"; that is only
-   a warning for the engine account itself. Berta and other users never see it — the web app asks only
+Keep in mind: the engine needs full Drive permission, so the key stored on the laptop (in Windows
+Credential Manager) can open everything this account reaches, including Sokola's shared drives.
+Keep the laptop locked; if it is ever lost, remove the key at <https://myaccount.google.com/permissions>
+(Rangnge → Remove access). A separate free Gmail for the engine remains possible later: change
+`engines` in `web/config.js` and connect again.
+
+1. Consent screen → **Test users**: rezaarlianda@sokola.org must be on the list.
+2. **Data access / Scopes**: add `.../auth/drive` (full Drive). Google marks it "restricted"; that is only
+   a warning for the engine's own sign-in. Berta and other users never see it — the web app asks only
    for `drive.file`.
-4. **Credentials → Create credentials → OAuth client ID → Desktop app**, name `Rangnge engine`.
+3. **Credentials → Create credentials → OAuth client ID → Desktop app**, name `Rangnge engine`.
    Copy the client ID and client secret (for desktop apps Google says the secret is not truly secret).
-5. In Rangnge desktop → **Engine** → **Connect Google account** → paste both → a browser opens →
-   sign in **with the engine Gmail** → allow. Google shows "Google hasn't verified this app" →
+4. In Rangnge desktop → **Engine** → **Connect Google account** → paste both → a browser opens →
+   sign in with **rezaarlianda@sokola.org** → allow. Google shows "Google hasn't verified this app" →
    *Advanced* → *Go to Rangnge (unsafe)*: expected, because it is your own app.
-6. While the app is in *Testing*, Google ends this sign-in after 7 days: press Connect again then.
+5. While the app is in *Testing*, Google ends this sign-in after 7 days: press Connect again then.
    Publishing the app later removes that limit.
 
-Costs: none. The engine never creates files, so it uses none of the engine account's storage.
+Costs: none. The engine never creates files, so it uses none of the account's storage.
 
 ## What each person sees
 "Rangnge wants to: see, edit, create and delete only the specific Google Drive files you use with

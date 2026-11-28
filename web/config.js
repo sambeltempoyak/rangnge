@@ -6,9 +6,9 @@ window.RANGNGE_CONFIG = {
   googleApiKey: "",            // browser key restricted to the Google Picker API + this site
   googleAppId: "",             // the Cloud project NUMBER (needed by the Picker)
   // Laptops that transcribe for others (the "Rangnge engine" in Rangnge desktop).
-  // The email is the Google account the engine is connected with (recommended: its own free Gmail).
+  // The email is the Google account the engine is connected with.
   // Only the files of each order are shared with it, never anyone's whole folder.
   engines: [
-    { name: "laptop Ejak", email: "rangnge.engine@gmail.com" },
+    { name: "laptop Ejak", email: "rezaarlianda@sokola.org" },
   ],
 };

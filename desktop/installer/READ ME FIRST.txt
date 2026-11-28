@@ -32,17 +32,19 @@ Full guide with pictures-in-words: docs/GOOGLE-SETUP.md in
 https://github.com/sambeltempoyak/rangnge
 
 In short:
-1. Make a new free Gmail only for the engine
-   (suggested: rangnge.engine@gmail.com). If you choose another address,
-   tell Claude so the web app is updated.
+1. The engine uses your Sokola account: rezaarlianda@sokola.org.
+   (Remember: the key stored on this laptop can open everything that
+   account can reach, including Sokola's shared drives. Keep the laptop
+   locked, and press "Disconnect" in the Engine tab if it is ever lost.)
 2. In Google Cloud (console.cloud.google.com, signed in with your
    sokola.org account): project "Rangnge", switch on Google Drive API and
-   Google Picker API, consent screen = External, add test users
-   (you, Berta, the engine Gmail), add the Drive scopes.
+   Google Picker API, consent screen = External (so people outside
+   Sokola can use the web app), add test users (rezaarlianda@sokola.org,
+   Berta, anyone else), add the Drive scopes.
 3. Create an OAuth client of type "Desktop app" called "Rangnge engine".
    Copy its client ID and client secret.
 4. In Rangnge: Engine > "Connect Google account" > paste both > a browser
-   opens > sign in WITH THE ENGINE GMAIL > allow.
+   opens > sign in with rezaarlianda@sokola.org > allow.
    Google warns "hasn't verified this app": Advanced > Go to Rangnge.
    That is expected: it is your own app.
    While the Google app is in Testing, repeat this every 7 days.
