@@ -7,7 +7,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import core  # noqa: E402
-import engine  # noqa: E402
 from speakers import VoiceLibrary, label_lines, suggest  # noqa: E402
 
 
@@ -47,19 +46,6 @@ def test_write_in_place_keeps_file_identity(tmp_path):
     before = os.stat(f).st_ino
     core.write_in_place(f, "new")
     assert os.stat(f).st_ino == before and f.read_text(encoding="utf-8") == "new"
-
-
-def test_engine_finds_web_requests_only(tmp_path):
-    a = tmp_path / "x.wav"
-    a.write_bytes(b"RIFF")
-    assert engine.scan([str(tmp_path)]) == []
-    core.write_json(core.sidecar_path(a), {"request": {"engine": "laptop", "by": "b@x"}, "status": {"state": "queued"}})
-    (tmp_path / "x.transcript.md").write_text("---\nstatus: queued\n---\n", encoding="utf-8")
-    jobs = engine.scan([str(tmp_path)])
-    assert len(jobs) == 1 and jobs[0][1]["by"] == "b@x"
-    assert not core.has_transcript(a)
-    engine.set_status(a, "done", 1.0)
-    assert engine.scan([str(tmp_path)]) == []
 
 
 def test_rename_speaker_and_glossary():

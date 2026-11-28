@@ -90,6 +90,7 @@ export class DemoBackend {
     const x = file(f.name, f.type || "audio/mpeg", null); this.files.push(x); return x;
   }
   async share() { return { id: "perm" }; }
+  async setProperties() { return {}; }
   async sharedWith() { return []; }
   async picker() { return []; }
 }

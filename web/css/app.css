@@ -132,7 +132,7 @@ h3 { font-size: 17px; line-height: 1.25; }
 /* ---------- inputs ---------- */
 .field { display: grid; gap: 6px; }
 .field label { font-size: 13px; font-weight: 650; color: var(--ink-2); }
-input[type=text], input[type=password], input[type=email], select, textarea {
+input[type=text], input[type=password], input[type=email], input[type=date], select, textarea {
   width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-strong);
   background: rgba(252, 251, 246, .75); outline: none;
 }
@@ -270,6 +270,17 @@ input:focus, select:focus, textarea:focus { border-color: var(--sokola); box-sha
 .spk-table td { padding: 6px 4px; border-top: 1px solid var(--line); }
 .spk-table input[type=text] { min-height: 36px; padding: 6px 9px; }
 .spk-table input[type=color] { width: 36px; height: 36px; border: 0; background: none; padding: 0; cursor: pointer; }
+
+.steps { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+.step { font-size: 12.5px; font-weight: 700; padding: 5px 12px; border-radius: 999px; background: rgba(52, 44, 42, .07); color: var(--ink-3); }
+.step.on { background: var(--green-grad); color: var(--ink-on-green); }
+.step.next { background: rgba(223, 176, 68, .22); color: #8A5A05; }
+:root[data-theme="night"] .step.next { color: var(--sun); }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 2px solid rgba(70, 90, 12, .25); }
+.timeline li { position: relative; padding: 2px 0 7px 10px; font-size: 14px; line-height: 1.35; }
+.timeline li::before { content: ""; position: absolute; left: -22px; top: 9px; width: 10px; height: 10px; border-radius: 50%; background: var(--sokola); box-shadow: 0 0 0 3px var(--bg); }
+:root[data-theme="night"] .timeline li::before { background: var(--stem); }
+textarea { resize: vertical; min-height: 70px; }
 
 /* ---------- motion ---------- */
 .enter { animation: rise .45s var(--ease) both; }

@@ -4,7 +4,7 @@
 const SCOPES = "https://www.googleapis.com/auth/drive.file openid email profile";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-const FIELDS = "id,name,mimeType,size,modifiedTime,parents,driveId,webViewLink";
+const FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,parents,driveId,webViewLink";
 export const FOLDER = "application/vnd.google-apps.folder";
 
 function loadScript(src) {
@@ -130,11 +130,18 @@ export class DriveBackend {
     });
   }
 
-  async share(fileId, email) {
-    return (await this.api(`/files/${fileId}/permissions?sendNotificationEmail=true&fields=id`, {
+  // share one file with the engine account (only the files of an order, never the whole folder)
+  async share(fileId, email, role = "writer") {
+    return (await this.api(`/files/${fileId}/permissions?sendNotificationEmail=false&fields=id`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: "writer", type: "user", emailAddress: email }),
+      body: JSON.stringify({ role, type: "user", emailAddress: email }),
     })).json();
+  }
+
+  // public file properties: how the engine finds orders meant for it
+  async setProperties(fileId, props) {
+    return (await this.api(`/files/${fileId}?fields=id`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ properties: props }) })).json();
   }
 
   async sharedWith(fileId) {

@@ -15,6 +15,48 @@ Project folder/
   .rangnge/backups/               made by the desktop app only
 ```
 
+## How an order travels (version 2)
+1. **Web app** (the person's own account) creates, in their folder: the transcript placeholder and
+   `X.rangnge.json` with an `order`, sets Drive file properties `rangnge_engine=<engine account>` and
+   `rangnge_state=queued` on it, and shares **only these files** with the engine account: the audio and
+   the project file (reader), the transcript and the order file (writer), the voice library if switched on.
+2. **Engine** (Rangnge desktop, only when the owner presses *Sync orders*) searches Drive for
+   `rangnge_engine = me and rangnge_state = queued`, downloads each order into
+   `%LOCALAPPDATA%\Rangnge\Engine cache\<user>\<recording> (<id>)\`, writes
+   `status: downloaded` + a history line, and sets `rangnge_state=downloaded`.
+3. **Engine** transcribes and finds speakers offline.
+4. **Engine** sends back (button, or automatically right after transcribing when online and not on a
+   metered connection): rewrites the transcript and the order file *in place* (`status: done`, `result`,
+   history), sets `rangnge_state=done`. It never creates files, so it uses no storage of its own.
+   If the person re-sent meanwhile (a new `order.id`), the old result is not sent.
+5. **Engine** deletes the cache folder one hour after sending (or at once with *Clear cache*).
+   `engine-orders.json` keeps only the history (who, which file, size, length, times, flags).
+
+## X.rangnge.json (version 2)
+```json
+{
+  "app": "Rangnge", "version": 2, "source": "wawancara.m4a",
+  "order": { "id": "uuid", "engine": "rangnge.engine@gmail.com", "mode": "full",
+             "by": { "name": "Berta", "email": "berta@…" }, "language": "id", "speakers": "auto",
+             "description": "FGD in Hodana about land", "recorded": "2026-11-20", "folder": "Rangnge",
+             "audio": { "id": "…", "name": "wawancara.m4a", "size": 48211000, "mimeType": "audio/mp4" },
+             "transcript_id": "…", "project_id": "…", "voices_id": null, "created": "…" },
+  "status":  { "state": "queued | downloaded | done | failed", "engine": "PARADISAEA", "updated": "…" },
+  "history": [ { "at": "…", "what": "uploaded", "by": "berta@…" },
+               { "at": "…", "what": "ordered from laptop Ejak", "by": "berta@…" },
+               { "at": "…", "what": "downloaded to the engine", "by": "Rangnge engine (PARADISAEA)" },
+               { "at": "…", "what": "transcribed", "by": "…" }, { "at": "…", "what": "sent back to the user's Drive", "by": "…" },
+               { "at": "…", "what": "voices named", "by": "berta@…" }, { "at": "…", "what": "edited in the web app", "by": "berta@…" } ],
+  "result":  { "meta": {}, "segments": [], "turns": [], "voices": {} }
+}
+```
+Voice samples are **time ranges** in the original recording (`voices[label].sample = [start, end]`);
+no separate audio files are made. Voiceprints (`print`) only appear when the project's voice library is on.
+In the web app every voice is anonymous by default (P01, P02…); a real name is a choice.
+
+---
+
+## Version 1 (Transkrip-era wording, kept for reference)
 ## wawancara.rangnge.json
 ```json
 {
@@ -63,7 +105,7 @@ tags: [transcript]
 [00:00:01] **Speaker 1:** Selamat pagi, Ibu…
 ```
 
-## The laptop side (Rangnge desktop → Engine tab)
+## Version 1 laptop side (replaced on 28 Nov 2026 by version 2 above)
 1. The project owner shares the folder with the engine's Google account (the web app offers a
    button), or keeps the folder in a shared drive the engine account belongs to.
 2. On the laptop, in Google Drive: *Shared with me* → the folder → **Organise → Add shortcut to My Drive**.

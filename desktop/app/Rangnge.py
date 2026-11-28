@@ -65,7 +65,7 @@ if __name__ == "__main__":
         import monitor
         import sherpa_onnx
         import keyring
-        import speakers, engine, cloud
+        import speakers, cloud, gdrive, orders, engine_view
         try:
             import sounddevice
             snd = "sound OK"

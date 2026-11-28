@@ -31,7 +31,6 @@ from core import (APP_NAME, APP_VERSION, AUDIO_EXTS, CPU_REPOS, DEVICE_CHOICES, 
                   rename_speaker, set_line_speaker, sidecar_path, threads_for, transcript_path,
                   valid_model_dir, write_in_place, write_json, TS_RE, SPEAKER_RE, _vocab_prompt)
 import cloud
-import engine as engine_mode
 from speakers import STRONG, SpeakerFinder, VoiceLibrary, label_lines, suggest, voices_summary
 from monitor import SystemMonitor
 from player import AudioEngine
@@ -67,6 +66,9 @@ QMainWindow, QWidget#center, QStackedWidget, QDialog, QMessageBox {{ background:
 QWidget#sidebar, QWidget#rightbar, QWidget#tabpage, QScrollArea, QScrollArea > QWidget > QWidget {{ background: {T['side']}; }}
 QWidget#topbar {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {T['top']}, stop:0.7 {T['top2']}, stop:1 {T['accent2']}); }}
 QWidget#banner {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {T['line']}, stop:1 {T['panel']}); border: 1px solid {T['border']}; border-radius: 10px; }}
+QWidget#enginebar {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {T['panel']}, stop:1 {T['side']}); border-bottom: 1px solid {T['border']}; }}
+QWidget#topbar QPushButton:checked {{ background: rgba(245,243,234,0.22); border-color: rgba(245,243,234,0.6); font-weight: 700; }}
+QTreeWidget::item {{ padding: 5px 2px; }}
 QWidget#card {{ background: {T['panel']}; border: 1px solid {T['border']}; border-radius: 12px; }}
 QWidget#topbar QLabel {{ color: {T['top_text']}; }}
 QLabel#vaultName {{ color: {T['top_text']}; font-size: 11pt; font-weight: 600; }}
@@ -718,20 +720,10 @@ class Worker(QObject):
     def job(self, audio: str, opts: dict):
         self.cancel = False
         path = Path(audio)
-        from_engine = opts.get("from_engine", False)
         status_t = [0.0, -1.0]
 
         def status(state, frac=None, msg=""):
-            if not from_engine:
-                return
-            now = time.time()
-            if state == "working" and frac is not None and now - status_t[0] < 45 and frac - status_t[1] < 0.1:
-                return                       # don't make Drive sync a file every second
-            status_t[0], status_t[1] = now, frac if frac is not None else status_t[1]
-            try:
-                engine_mode.set_status(path, state, frac, msg)
-            except Exception as e:
-                self.log.emit(f"Could not update the request file: {e}")
+            return            # engine orders: the network is used only at Sync and Send back
 
         def progress(f, line, secs):
             self.progress.emit(audio, f, line, secs)
@@ -869,7 +861,7 @@ class MainWindow(QMainWindow):
         self.worker.log.connect(self.log)
         self.thread.start()
 
-        self.engine_busy: set[str] = set()      # recordings queued from engine mode
+        self.order_jobs: dict[str, str] = {}     # audio path in the engine cache -> order id
         self.voices_cache: dict = {}
         self.monitor = SystemMonitor()
         self.autosave = QTimer(self, singleShot=True, interval=1200, timeout=self.save_current)
@@ -884,6 +876,7 @@ class MainWindow(QMainWindow):
         self.mon_timer.start()
         QTimer.singleShot(400, lambda: migrate_old_models(self.log))
 
+        self.set_mode(self.settings.value("mode", "engine"))
         last = self.settings.value("vault", "")
         if last and Path(last).is_dir():
             self.open_vault(Path(last))
@@ -915,6 +908,21 @@ class MainWindow(QMainWindow):
         self.b_cancel = QPushButton("Stop")
         self.b_cancel.clicked.connect(self.cancel_jobs)
         self.b_cancel.setEnabled(False)
+        brand = QLabel("Rangnge", objectName="vaultName")
+        brand.setStyleSheet("font-family: 'Averia Libre', Georgia; font-size: 15pt; font-weight: 700;")
+        tl.addWidget(brand)
+        tl.addSpacing(8)
+        self.b_mode_engine = QPushButton("Engine")
+        self.b_mode_engine.setToolTip("Rangnge engine: orders other people sent to this laptop")
+        self.b_mode_local = QPushButton("My recordings")
+        self.b_mode_local.setToolTip("Transcribe recordings in a folder on this laptop")
+        for b in (self.b_mode_engine, self.b_mode_local):
+            b.setCheckable(True)
+            tl.addWidget(b)
+        self.b_mode_engine.clicked.connect(lambda: self.set_mode("engine"))
+        self.b_mode_local.clicked.connect(lambda: self.set_mode("local"))
+        tl.addSpacing(14)
+        self.local_widgets = [self.vault_label, b_open, b_explorer]
         for w in (self.vault_label,):
             tl.addWidget(w)
         tl.addSpacing(10)
@@ -925,10 +933,12 @@ class MainWindow(QMainWindow):
         tl.addWidget(self.b_all)
         tl.addWidget(self.b_one)
         tl.addWidget(self.b_cancel)
+        self.local_widgets += [self.b_all, self.b_one]
         lay.addWidget(top)
 
+        self.modes = QStackedWidget()
+        lay.addWidget(self.modes, 1)
         self.stack = QStackedWidget()
-        lay.addWidget(self.stack, 1)
         self.stack.addWidget(self._welcome())
         split = QSplitter(Qt.Horizontal)
         split.setHandleWidth(1)
@@ -938,6 +948,10 @@ class MainWindow(QMainWindow):
         split.setSizes([280, 740, 380])
         split.setStretchFactor(1, 1)
         self.stack.addWidget(split)
+        from engine_view import EngineView
+        self.engine_view = EngineView(self)
+        self.modes.addWidget(self.engine_view)
+        self.modes.addWidget(self.stack)
         self.setCentralWidget(root)
 
         sb = self.statusBar()
@@ -1181,7 +1195,6 @@ class MainWindow(QMainWindow):
         tabs.addTab(sw, "Speakers")
 
         tabs.addTab(self._settings_page(), "Settings")
-        tabs.addTab(self._engine_page(), "Engine")
         tabs.addTab(self._performance_page(), "Performance")
 
         # activity ------------------------------------------------------
@@ -1288,55 +1301,6 @@ class MainWindow(QMainWindow):
         self.set_model_dir(self.settings.value("model_dir", ""), save=False)
         sl.addStretch(1)
         sl.addWidget(QLabel(f"{APP_NAME} {APP_VERSION} · rangnge = “to hear” in Laboya", objectName="muted"))
-        return outer
-
-    def _engine_page(self):
-        outer = QScrollArea()
-        outer.setWidgetResizable(True)
-        outer.setFrameShape(QScrollArea.NoFrame)
-        p, pl = self._page()
-        outer.setWidget(p)
-        pl.addWidget(label("Transcribe for others", "section"))
-        pl.addWidget(label("When someone shares a Rangnge folder with you and presses “Send to laptop” in "
-                           "the web app, this computer can do the work. Add their shared folder to "
-                           "“My Drive” in Google Drive, then add it here from your Google Drive for "
-                           "desktop drive (for example G:\\My Drive\\Rangnge - Berta)."))
-        pl.addWidget(label("Nothing runs in the background: Rangnge only looks in these folders when you "
-                           "press “Check shared folders now”."))
-        self.engine_list = QTableWidget(0, 1)
-        self.engine_list.setHorizontalHeaderLabels(["Watched folders"])
-        self.engine_list.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.engine_list.verticalHeader().hide()
-        self.engine_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.engine_list.setMinimumHeight(110)
-        for f in self.settings.value("engine_folders", [], type=list) or []:
-            self._add_engine_row(f)
-        pl.addWidget(self.engine_list)
-        row = QHBoxLayout()
-        b = QPushButton("＋ Add folder…")
-        b.clicked.connect(self.add_engine_folder)
-        row.addWidget(b)
-        b = QPushButton("− Remove")
-        b.clicked.connect(self.remove_engine_folder)
-        row.addWidget(b)
-        pl.addLayout(row)
-        b = QPushButton("Check shared folders now", objectName="primary")
-        b.setToolTip("Look once for recordings people sent to this laptop, and transcribe them")
-        b.clicked.connect(self.engine_scan)
-        pl.addWidget(b)
-        self.cb_autoall = QCheckBox("Also transcribe new recordings that arrive without a request")
-        self.cb_autoall.setChecked(self.settings.value("engine_auto_all", False, type=bool))
-        self.cb_autoall.toggled.connect(lambda v: self.settings.setValue("engine_auto_all", bool(v)))
-        pl.addWidget(self.cb_autoall)
-        self.engine_status = label("Not checked yet.")
-        pl.addWidget(self.engine_status)
-        pl.addSpacing(8)
-        pl.addWidget(label("Recent engine jobs", "section"))
-        self.engine_log = QPlainTextEdit(readOnly=True)
-        self.engine_log.setMinimumHeight(120)
-        pl.addWidget(self.engine_log, 1)
-        pl.addWidget(label("Privacy: recordings shared with you pass through this laptop. Mention it in "
-                           "your ethics data plan, and only serve folders whose owners agreed."))
         return outer
 
     def _performance_page(self):
@@ -2009,62 +1973,6 @@ class MainWindow(QMainWindow):
         self.status.setText("Key saved in Windows Credential Manager." if ok else
                             "Could not save the key on this computer.")
 
-    # ------------------------------------------------------------------ engine mode
-    def engine_folders(self):
-        return [self.engine_list.item(r, 0).text() for r in range(self.engine_list.rowCount())
-                if self.engine_list.item(r, 0)]
-
-    def _add_engine_row(self, f):
-        r = self.engine_list.rowCount()
-        self.engine_list.insertRow(r)
-        self.engine_list.setItem(r, 0, QTableWidgetItem(f))
-
-    def add_engine_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Choose a shared Rangnge folder (in your Google Drive)",
-                                             str(Path.home()))
-        if d and d not in self.engine_folders():
-            self._add_engine_row(d)
-            self.settings.setValue("engine_folders", self.engine_folders())
-
-    def remove_engine_folder(self):
-        for r in sorted({i.row() for i in self.engine_list.selectedIndexes()}, reverse=True):
-            self.engine_list.removeRow(r)
-        self.settings.setValue("engine_folders", self.engine_folders())
-
-    def engine_scan(self):
-        folders = self.engine_folders()
-        if not folders:
-            self.engine_status.setText("Add a shared folder first.")
-            return
-        jobs = engine_mode.scan(folders, self.cb_autoall.isChecked())
-        queued_paths = {str(p) for p, _ in self.queue} | ({str(self.running)} if self.running else set())
-        new = 0
-        for audio, req in jobs:
-            if str(audio) in queued_paths:
-                continue
-            root = next((Path(f) for f in folders if str(audio).startswith(f)), audio.parent)
-            extra = {"from_engine": True, "vault": str(find_project_root(audio, root)), "request": req}
-            if req.get("language"):
-                extra["language"] = req["language"]
-            if req.get("model") in dict((k, k) for _l, k in MODEL_CHOICES):
-                extra["model"] = req["model"]
-            if str(req.get("speakers", "auto")).isdigit():
-                extra["num_speakers"] = int(req["speakers"])
-            if req.get("speakers") == "none":
-                extra["diarize"] = False
-            if req.get("mode") == "speakers":          # words came from elsewhere: only find voices
-                extra["relabel_only"] = True
-            self.queue.append((audio, extra))
-            self.engine_busy.add(str(audio))
-            who = req.get("by") or "a shared folder"
-            self.engine_log.appendPlainText(f"{datetime.now():%d %b %H:%M}  queued  {audio.name}  (from {who})")
-            new += 1
-        stamp = f"{datetime.now():%H:%M}"
-        self.engine_status.setText(f"Checked at {stamp} · {new} recording(s) to transcribe"
-                                   if new else f"Checked at {stamp} · nothing waiting")
-        if new:
-            self.next_job()
-
     # ------------------------------------------------------------------ model folder
     def set_model_dir(self, folder, save=True):
         folder = str(folder or "")
@@ -2138,6 +2046,18 @@ class MainWindow(QMainWindow):
             self.chart_gpu.text = "not available"
             self.chart_gpu.update()
 
+    # ------------------------------------------------------------------ modes
+    def set_mode(self, mode):
+        engine = mode != "local"
+        self.settings.setValue("mode", "engine" if engine else "local")
+        self.modes.setCurrentIndex(0 if engine else 1)
+        self.b_mode_engine.setChecked(engine)
+        self.b_mode_local.setChecked(not engine)
+        for w in self.local_widgets:
+            w.setVisible(not engine)
+        if engine:
+            self.engine_view.refresh()
+
     # ------------------------------------------------------------------ jobs
     def opts(self):
         return {"vault": str(self.vault.root) if self.vault else "", "model": self.cb_model.currentData(),
@@ -2194,10 +2114,11 @@ class MainWindow(QMainWindow):
         self.job_t = None
         self._set_busy(True)
         o = self.opts()
-        if extra.get("from_engine"):
-            o["engine"] = "local"          # an engine job always uses this computer's free engine
+        if extra.get("from_order"):
+            o["engine"] = "local"          # an engine order always uses this computer's free engine
+            self.order_jobs[str(path)] = extra["from_order"]
         o.update(extra)
-        self.log(f"{'Engine job: ' if extra.get('from_engine') else ''}Transcribing {path.name} …")
+        self.log(f"{'Order: ' if extra.get('from_order') else ''}Transcribing {path.name} …")
         if self.running == self.current:
             self._loading = True
             if not extra.get("relabel_only"):
@@ -2213,18 +2134,18 @@ class MainWindow(QMainWindow):
             self.status.setText("Ready.")
 
     def cancel_jobs(self):
-        engine_jobs = [p for p, x in self.queue if x.get("from_engine")]
+        for p, x in self.queue:
+            if x.get("from_order"):
+                self.engine_view.job_done(x["from_order"], False, "cancelled")
         self.queue.clear()
         self.worker.cancel = True
-        if engine_jobs or self.engine_busy:
-            self.engine_status.setText("Stopped. Requests stay waiting until you check again.")
-        for p in engine_jobs:
-            self.engine_busy.discard(str(p))
         self.status.setText("Stopping after the current sentence…")
 
     @Slot(str, float, str, float)
     def on_progress(self, audio, frac, line, secs):
         name = Path(audio).name
+        if audio in self.order_jobs:
+            self.engine_view.job_progress(audio, frac, line)
         left = f" · {len(self.queue)} more in queue" if self.queue else ""
         if frac < 0:
             self.prog.setRange(0, 0)
@@ -2255,21 +2176,23 @@ class MainWindow(QMainWindow):
         extra = f" ({n} glossary correction(s) applied)" if n else ""
         voices = f" · {pending} voice(s) to name" if pending else ""
         self.log(f"Finished {Path(audio).name}{extra}{voices}")
-        if audio in self.engine_busy:
-            self.engine_busy.discard(audio)
-            self.engine_log.appendPlainText(f"{datetime.now():%d %b %H:%M}  done    {Path(audio).name}")
+        oid = self.order_jobs.pop(audio, None)
         self._finish(audio)
+        if oid:
+            self.engine_view.job_done(oid, True)
 
     @Slot(str, str)
     def on_failed(self, audio, msg):
-        if audio in self.engine_busy:
-            self.engine_busy.discard(audio)
-            self.engine_log.appendPlainText(f"{datetime.now():%d %b %H:%M}  "
-                                            f"{'paused' if msg == 'cancelled' else 'failed'}  {Path(audio).name}")
+        oid = self.order_jobs.pop(audio, None)
+        if oid:
+            self.engine_view.job_done(oid, False, msg.split("|")[0] if msg.startswith("network|") else msg)
         if msg == "cancelled":
             self.log(f"Stopped {Path(audio).name} (the part done so far is saved and will be resumed)")
         elif msg.startswith("network|"):
-            pending = [Path(audio)] + [p for p, _x in self.queue]     # every file would hit the same problem
+            pending = ([] if oid else [Path(audio)]) + [p for p, x in self.queue if not x.get("from_order")]
+            for _p, x in self.queue:
+                if x.get("from_order"):
+                    self.engine_view.job_done(x["from_order"], False, "cancelled")
             self.queue = []
             self._finish(audio)
             self.log("The model could not be downloaded, so nothing was transcribed.")
@@ -2288,7 +2211,7 @@ class MainWindow(QMainWindow):
             return
         else:
             self.log(f"Could not transcribe {Path(audio).name}. (Details in the technical log.)")
-            if not self.engine_busy:
+            if not oid:
                 QMessageBox.warning(self, APP_NAME, f"Could not transcribe {Path(audio).name}:\n\n{msg}\n\n"
                                     "Use Activity → Open technical log to see the details.")
         self._finish(audio)

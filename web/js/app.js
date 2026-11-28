@@ -162,7 +162,7 @@ async function groupRecordings() {
 
 function stateOf(r) {
   const st = r.side?.status?.state;
-  if (st === "queued" || st === "working" || st === "failed") return st;
+  if (["queued", "downloaded", "working", "failed"].includes(st)) return st;
   return r.tx ? "done" : "new";
 }
 
@@ -187,7 +187,7 @@ function renderList(box) {
     icon("upload"), " ", t("drop"));
   const items = S.recs.map((r) => {
     const st = stateOf(r);
-    const dot = { done: "done", queued: "wait", working: "wait", failed: "fail" }[st] || "";
+    const dot = { done: "done", queued: "wait", downloaded: "wait", working: "wait", failed: "fail" }[st] || "";
     const sub = st === "working" ? `${t("st_working")} · ${Math.round((r.side.status.progress || 0) * 100)}%` : t("st_" + (st === "new" ? "new" : st));
     return h("button", { class: "rec", "aria-current": String(S.cur?.stem === r.stem), onclick: () => openRec(r.stem) },
       h("span", { class: "dot " + dot }), h("span", { class: "grow" }, h("div", { class: "name" }, r.stem), h("div", { class: "sub" }, sub)));
@@ -221,7 +221,7 @@ async function openRec(stem) {
   stopAudio();
   S.cur = S.recs.find((r) => r.stem === stem);
   S.detailOpen = true;
-  S.doc = null; S.side = S.cur.side; S.txFile = S.cur.tx; S.sideFile = S.cur.sc;
+  S.doc = null; S.side = S.cur.side; S.txFile = S.cur.tx; S.sideFile = S.cur.sc; S.editLogged = false;
   renderProject();
   if (S.txFile && stateOf(S.cur) === "done") {
     try { S.doc = TX.parse(await S.backend.readText(S.txFile.id)); } catch (e) { toast(t("err_generic", { msg: e.message })); }
@@ -251,12 +251,16 @@ function renderDetail() {
   );
   const parts = [head];
 
-  if (st === "queued" || st === "working") {
+  if (WAITING.includes(st)) {
     const pct = Math.round((r.side.status.progress || 0) * 100);
+    const steps = ["queued", "downloaded", "done"];
+    const at = st === "working" ? 1 : steps.indexOf(st);
     parts.push(h("div", { class: "card empty" }, arcs(70),
-      h("h3", {}, t("waiting_title", { name: eng.name })),
-      h("p", { class: "muted" }, st === "working" ? t("working_sub", { name: r.side.status.engine || eng.name, pct }) : t("waiting_sub")),
-      st === "working" ? h("div", { class: "bar", style: { maxWidth: "320px", margin: "10px auto 0" } }, h("i", { style: { width: pct + "%" } })) : null));
+      h("h3", {}, t(st === "queued" ? "waiting_title" : "on_engine_title", { name: eng.name })),
+      h("p", { class: "muted" }, st === "working" ? t("working_sub", { name: r.side.status.engine || eng.name, pct }) : t(st === "queued" ? "waiting_sub" : "on_engine_sub", { name: eng.name })),
+      h("div", { class: "steps" }, ...[t("step_sent"), t("step_engine", { name: eng.name }), t("step_back")].map((lbl, i) =>
+        h("span", { class: "step" + (i < at + 1 ? " on" : "") + (i === at + 1 ? " next" : "") }, lbl))),
+      h("button", { class: "btn ghost sm", style: { marginTop: "12px" }, onclick: openDetails }, t("details"))));
   } else if (st === "failed") {
     parts.push(h("div", { class: "card stack" }, h("h3", {}, t("failed_title")), h("p", { class: "muted small" }, r.side.status.message || ""), actionButtons(true)));
   } else if (!S.doc) {
@@ -265,17 +269,18 @@ function renderDetail() {
     const voices = S.side?.result?.voices || {};
     const pending = Object.entries(voices).filter(([, v]) => !v.confirmed);
     const auto = Object.values(voices).filter((v) => v.auto).map((v) => v.confirmed);
-    if (pending.length) parts.push(h("div", { class: "banner" }, h("div", { class: "grow" }, h("b", {}, t("voices_pending", { n: pending.length }))),
+    if (pending.length) parts.push(h("div", { class: "banner" }, h("div", { class: "grow" }, h("b", {}, t("voices_pending", { n: pending.length })), h("div", { class: "small muted" }, t("voices_pending_sub"))),
       h("button", { class: "btn star sm", onclick: openVoices }, t("who"))));
     else if (auto.length) parts.push(h("div", { class: "banner green" }, h("div", { class: "grow small" }, t("voices_auto", { names: auto.join(", ") })),
       h("button", { class: "btn sm", onclick: openVoices }, t("who"))));
     parts.push(h("div", { class: "row" },
       h("button", { class: "btn sm", onclick: (e) => exportMenu(e) }, icon("download"), t("export")),
       h("button", { class: "btn sm", onclick: openGlossary }, icon("book"), t("glossary")),
+      h("button", { class: "btn sm", onclick: openDetails }, t("details")),
       Object.keys(voices).length ? null : h("button", { class: "btn sm", onclick: () => sendToEngine("speakers") }, icon("people"), t("find_speakers", { name: eng.name })),
       h("span", { class: "grow" }),
       h("button", { class: "btn ghost sm", onclick: (e) => menu(e.clientX, e.clientY, [
-        { label: t("send_engine", { name: eng.name }), run: () => sendToEngine("full") },
+        { label: t("resend", { name: eng.name }), run: () => sendToEngine("full") },
         { label: t("send_own"), run: transcribeOwn }]) }, "…")));
     parts.push(transcriptEl());
   }
@@ -448,63 +453,91 @@ async function saveTranscript() {
   try {
     await S.backend.updateText(S.txFile.id, TX.serialize(S.doc), "text/markdown");
     setSave("saved");
+    if (!S.editLogged && S.cur) { S.editLogged = true; logEvent(S.cur, "edited in the web app"); }
   } catch (e) { setSave("dirty"); toast(t("err_generic", { msg: e.message })); }
 }
 addEventListener("beforeunload", (e) => { if (S.saveState !== "saved") { e.preventDefault(); e.returnValue = ""; } });
 
 // ------------------------------------------------------------------ engine request (the laptop)
+const WAITING = ["queued", "downloaded", "working"];
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const event = (what, extra = {}) => ({ at: new Date().toISOString(), what, by: S.user?.email || "", ...extra });
+
 async function sendToEngine(mode = "full") {
   const eng = engine(), r = S.cur;
-  if (!eng.email && S.backend.kind !== "demo") return toast("No laptop engine is set in config.js.");
-  // 1. make sure the engine's owner can see the folder
-  if (S.backend.kind !== "demo" && !S.folder.driveId) {
-    const people = await S.backend.sharedWith(S.folder.id);
-    if (people && !people.includes(eng.email.toLowerCase())) {
-      const ok = await confirmSheet(t("share_need", { name: eng.name }), t("share_explain", { name: eng.name, email: eng.email }), t("share_btn", { name: eng.name }), t("cancel"));
-      if (!ok) return;
-      try { await S.backend.share(S.folder.id, eng.email); toast(t("shared_ok", { name: eng.name })); } catch (e) { return toast(t("err_generic", { msg: e.message })); }
-    }
-  }
-  // 2. options
+  if (!eng.email && S.backend.kind !== "demo") return toast(t("no_engine"));
+  const again = !!r.side?.order;
+  // 1. what the engine should know (the person fills this in)
   const opts = await new Promise((resolve) => sheet((box, close) => {
-    const lang = h("select", {}, ...LANGS.map(([k, v]) => h("option", { value: k, selected: k === (S.project.settings?.language || "id") }, v)));
-    const ppl = h("select", {}, h("option", { value: "auto" }, t("auto")), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => h("option", { value: n }, n)));
-    add(box, h("h2", {}, mode === "speakers" ? t("find_speakers", { name: eng.name }) : t("send_engine", { name: eng.name })),
-      h("div", { class: "stack", style: { marginTop: "14px" } },
+    const lang = h("select", {}, ...LANGS.map(([k, v]) => h("option", { value: k, selected: k === (r.side?.order?.language || S.project.settings?.language || "id") }, v)));
+    const ppl = h("select", {}, h("option", { value: "auto" }, t("auto")), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => h("option", { value: n }, n)),
+      h("option", { value: "none" }, t("no_voices")));
+    const desc = h("textarea", { rows: 3, placeholder: t("desc_ph") });
+    desc.value = r.side?.order?.description || "";
+    const date = h("input", { type: "date", value: r.side?.order?.recorded || (r.audio.createdTime || r.audio.modifiedTime || "").slice(0, 10) });
+    add(box, h("h2", {}, mode === "speakers" ? t("find_speakers", { name: eng.name }) : t(again ? "resend" : "send_engine", { name: eng.name })),
+      h("p", { class: "small muted" }, t("order_explain", { name: eng.name })),
+      h("div", { class: "stack", style: { marginTop: "12px" } },
         mode === "speakers" ? null : h("div", { class: "field" }, h("label", {}, t("lang")), lang),
-        h("div", { class: "field" }, h("label", {}, t("people")), ppl)),
+        h("div", { class: "field" }, h("label", {}, t("people")), ppl),
+        h("div", { class: "field" }, h("label", {}, t("recorded_on")), date),
+        h("div", { class: "field" }, h("label", {}, t("desc")), desc)),
+      again ? h("p", { class: "small faint" }, t("resend_note")) : null,
       h("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "16px" } },
         h("button", { class: "btn ghost", onclick: () => { close(); resolve(null); } }, t("cancel")),
-        h("button", { class: "btn star", onclick: () => { close(); resolve({ language: lang.value, speakers: ppl.value }); } }, t("send_engine", { name: eng.name }))));
+        h("button", { class: "btn star", onclick: () => { close(); resolve({ language: lang.value, speakers: ppl.value, description: desc.value.trim(), recorded: date.value }); } },
+          t(again ? "resend" : "send_engine", { name: eng.name }))));
   }));
   if (!opts) return;
-  // 3. write the request files (created by this app, so it can read the results later)
+  // 2. the files the engine will need: only these are shared with it, never the whole folder
   try {
-    const side = r.side || { app: "Rangnge", version: 1, source: r.audio.name };
-    side.request = { engine: "laptop", mode, by: S.user?.email || "", language: opts.language, speakers: opts.speakers, created: new Date().toISOString() };
+    if (!r.tx) r.tx = await S.backend.createText(S.folder.id, r.stem + ".transcript.md", TX.placeholder(r.audio.name, S.user?.email), "text/markdown");
+    const voices = S.project.settings?.voice_library ? S.files.find((f) => f.name === VOICES) : null;
+    const side = r.side || { app: "Rangnge", version: 2, source: r.audio.name, history: [] };
+    side.version = 2;
+    side.history = side.history || [];
+    if (!side.history.some((x) => x.what === "uploaded")) side.history.unshift({ at: r.audio.createdTime || r.audio.modifiedTime, what: "uploaded", by: S.user?.email || "" });
+    side.order = {
+      id: uuid(), engine: eng.email, mode, by: { name: S.user?.name || "", email: S.user?.email || "" },
+      language: opts.language, speakers: opts.speakers, description: opts.description, recorded: opts.recorded,
+      folder: S.folder.name, audio: { id: r.audio.id, name: r.audio.name, size: +r.audio.size || 0, mimeType: r.audio.mimeType },
+      transcript_id: r.tx.id, project_id: S.projectFile?.id || null, voices_id: voices?.id || null, created: new Date().toISOString(),
+    };
+    delete side.request;
     side.status = { state: "queued", updated: new Date().toISOString() };
+    side.history.push(event(again ? "sent again to " + eng.name : "ordered from " + eng.name));
     if (r.sc) await S.backend.updateText(r.sc.id, JSON.stringify(side, null, 1), "application/json");
     else r.sc = await S.backend.createText(S.folder.id, r.stem + ".rangnge.json", JSON.stringify(side, null, 1), "application/json");
-    if (!r.tx) r.tx = await S.backend.createText(S.folder.id, r.stem + ".transcript.md", TX.placeholder(r.audio.name, S.user?.email), "text/markdown");
+    await S.backend.setProperties(r.sc.id, { rangnge_engine: eng.email, rangnge_state: "queued" });
+    if (S.backend.kind !== "demo") {
+      const share = [[r.audio.id, "reader"], [r.tx.id, "writer"], [r.sc.id, "writer"], [S.projectFile?.id, "reader"], [voices?.id, "reader"]];
+      for (const [id, role] of share) if (id) await S.backend.share(id, eng.email, role);
+    }
     r.side = side;
     if (S.project.settings?.language !== opts.language && mode !== "speakers") { S.project.settings = { ...S.project.settings, language: opts.language }; saveProject(); }
-    toast(t("req_sent", { name: eng.name }));
+    toast(t("req_sent", { name: eng.name }), 5000);
     if (S.backend.kind === "demo") demoEngine(r);
     S.files = await S.backend.list(S.folder.id);
     await groupRecordings();
     S.cur = S.recs.find((x) => x.stem === r.stem);
     renderProject();
     startPolling();
-  } catch (e) { toast(t("err_generic", { msg: e.message })); }
+  } catch (e) { toast(t("err_generic", { msg: e.message }), 8000); }
+}
+
+async function logEvent(r, what) {           // add a line to the order's timeline (only if it has an order file)
+  if (!r?.sc || !r.side) return;
+  r.side.history = [...(r.side.history || []), event(what)];
+  try { await S.backend.updateText(r.sc.id, JSON.stringify(r.side, null, 1), "application/json"); } catch {}
 }
 
 function startPolling() {
   clearInterval(S.poll);
-  const busy = () => S.recs.some((r) => ["queued", "working"].includes(stateOf(r)));
+  const busy = () => S.recs.some((r) => WAITING.includes(stateOf(r)));
   if (!busy()) return;
   S.poll = setInterval(async () => {
     let changed = false;
-    for (const r of S.recs.filter((x) => ["queued", "working"].includes(stateOf(x)))) {
+    for (const r of S.recs.filter((x) => WAITING.includes(stateOf(x)))) {
       try {
         const side = JSON.parse(await S.backend.readText(r.sc.id));
         if (JSON.stringify(side.status) !== JSON.stringify(r.side?.status)) { r.side = side; changed = true; }
@@ -521,15 +554,22 @@ function demoEngine(r) {          // pretend laptop, so the flow can be seen in 
   let p = 0;
   const fake = S.backend.files.find((f) => f.id === r.sc.id);
   const tick = setInterval(() => {
-    p += 0.2;
+    p += 0.34;
     const side = JSON.parse(fake.content);
+    if (p > 0.3 && p < 0.4) {
+      side.status = { state: "downloaded", engine: "PARADISAEA", updated: new Date().toISOString() };
+      side.history = [...(side.history || []), { at: new Date().toISOString(), what: "downloaded to the engine", by: "Rangnge engine (PARADISAEA)" }];
+      fake.content = JSON.stringify(side);
+      return;
+    }
     if (p >= 1) {
       clearInterval(tick);
       side.status = { state: "done", progress: 1, engine: "PARADISAEA", updated: new Date().toISOString() };
+      side.history = [...(side.history || []), { at: new Date().toISOString(), what: "transcribed", by: "Rangnge engine (PARADISAEA)" }, { at: new Date().toISOString(), what: "sent back to the user's Drive", by: "Rangnge engine (PARADISAEA)" }];
       side.result = { meta: { duration: 60, engine: "this computer" }, segments: [], voices: { "Speaker 1": { seconds: 30, sample: [0, 5] }, "Speaker 2": { seconds: 20, sample: [9, 14] } } };
       const tx = S.backend.files.find((f) => f.id === r.tx.id);
       tx.content = `---\nsource: "${r.audio.name}"\nengine: this computer (demo)\nstatus: draft\n---\n\n# ${r.stem}\n\n[00:00:01] **Speaker 1:** (demo) Kata-kata dari mesin laptop muncul di sini.\n[00:00:09] **Speaker 2:** Lalu kamu memberi nama setiap suara.\n`;
-    } else side.status = { state: "working", progress: p, engine: "PARADISAEA", updated: new Date().toISOString() };
+    }
     fake.content = JSON.stringify(side);
   }, 1300);
 }
@@ -568,13 +608,18 @@ async function openVoices() {
   const voices = S.side?.result?.voices || {};
   const libOn = !!S.project.settings?.voice_library;
   const names = profiles().map((p) => p.name);
+  const used = new Set([...profiles().map((p) => p.code), ...names].filter(Boolean));
+  let k = 1;
+  const nextCode = () => { while (used.has("P" + String(k).padStart(2, "0"))) k++; const c = "P" + String(k).padStart(2, "0"); used.add(c); return c; };
   sheet((box, close) => {
     const rows = {};
     const list = h("div", {});
     for (const [label, v] of Object.entries(voices)) {
-      const sel = h("select", {}, h("option", { value: "" }, "— " + t("notsure") + " —"), ...names.map((n) => h("option", { value: n }, n)), h("option", { value: "__new" }, t("new_speaker")));
+      const code = v.confirmed && /^P\d+$/.test(v.confirmed) ? v.confirmed : nextCode();
+      const sel = h("select", {}, h("option", { value: code }, t("anon_opt", { code })), h("option", { value: "" }, "— " + t("notsure") + " —"),
+        ...names.filter((n) => n !== code).map((n) => h("option", { value: n }, n)), h("option", { value: "__new" }, t("new_speaker")));
       const sug = v.suggestion;
-      const cur = v.confirmed || (sug ? sug[0] : "");
+      const cur = v.confirmed || (sug && sug[2] === "strong" ? sug[0] : code);
       if (cur && !names.includes(cur)) sel.insertBefore(h("option", { value: cur }, cur), sel.lastChild);
       sel.value = cur;
       sel.onchange = () => { if (sel.value === "__new") { const n = prompt(t("new_speaker_q")); if (n && n.trim()) { sel.insertBefore(h("option", { value: n.trim() }, n.trim()), sel.lastChild); sel.value = n.trim(); } else sel.value = ""; } };
@@ -588,7 +633,7 @@ async function openVoices() {
         h("div", { style: { gridColumn: "1 / -1" } }, sel),
         libOn && v.print ? h("label", { class: "small muted row", style: { gridColumn: "1 / -1", gap: "8px" } }, rem, t("remember")) : null));
     }
-    add(box, h("h2", {}, t("who")), h("p", { class: "muted small" }, libOn ? "" : t("vl_body")), list,
+    add(box, h("h2", {}, t("who")), h("p", { class: "muted small" }, t("anon_explain")), list,
       h("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px" } },
         h("button", { class: "btn ghost", onclick: close }, t("cancel")),
         h("button", { class: "btn green", onclick: async () => { close(); await saveVoices(rows, voices); } }, t("save"))));
@@ -610,6 +655,7 @@ async function saveVoices(rows, voices) {
     voices[label].confirmed = name;
     delete voices[label].auto;
     addProfile(name);
+    if (/^P\d+$/.test(name)) { const p = S.project.speakers.find((x) => x.name === name); if (p) p.code = name; }
     if (lib && rem.checked && voices[label].print) {
       const p = lib.people[name] || (lib.people[name] = { prints: [], sources: [] });
       p.prints = [...p.prints, voices[label].print].slice(-6);
@@ -618,6 +664,7 @@ async function saveVoices(rows, voices) {
   }
   try {
     S.side.result.voices = voices;
+    S.side.history = [...(S.side.history || []), event("voices named")];
     await S.backend.updateText(S.sideFile.id, JSON.stringify(S.side, null, 1), "application/json");
     await saveTranscript();
     await saveProject();
@@ -628,6 +675,32 @@ async function saveVoices(rows, voices) {
     }
     renderDetail();
   } catch (e) { toast(t("err_generic", { msg: e.message })); }
+}
+
+// ------------------------------------------------------------------ details: properties + timeline
+function openDetails() {
+  const r = S.cur, od = r.side?.order || {}, meta = r.side?.result?.meta || {};
+  const size = +r.audio.size || od.audio?.size || 0;
+  const mb = size ? (size / 1048576).toFixed(1) + " MB" : "—";
+  const dur = meta.duration || r.audio.duration;
+  const voices = Object.entries(r.side?.result?.voices || {});
+  const hist = [...(r.side?.history || [])].sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+  const fmt = (iso) => { try { return new Date(iso).toLocaleString(getLang() === "id" ? "id-ID" : "en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return iso || ""; } };
+  sheet((box, close) => add(box,
+    h("span", { class: "eyebrow" }, t("details")), h("h2", { style: { margin: "4px 0 10px" } }, r.stem),
+    od.description ? h("p", { class: "quip" }, "“" + od.description + "”") : null,
+    h("dl", { class: "kv" },
+      h("dt", {}, t("recorded_on")), h("dd", {}, od.recorded || "—"),
+      h("dt", {}, t("ordered_by")), h("dd", {}, od.by ? `${od.by.name || ""} ${od.by.email ? "· " + od.by.email : ""}` : "—"),
+      h("dt", {}, t("file")), h("dd", {}, r.audio.name),
+      h("dt", {}, t("size")), h("dd", {}, mb),
+      h("dt", {}, t("length")), h("dd", {}, dur ? fmtTs(dur) : "—"),
+      h("dt", {}, t("status")), h("dd", {}, t("st_" + (stateOf(r) === "new" ? "new" : stateOf(r)))),
+      h("dt", {}, t("speakers")), h("dd", {}, voices.length ? voices.map(([l, v]) => v.confirmed || l).join(", ") : "—")),
+    h("h3", { style: { margin: "18px 0 6px" } }, t("timeline")),
+    hist.length ? h("ol", { class: "timeline" }, ...hist.map((x) => h("li", {}, h("span", { class: "tiny faint mono" }, fmt(x.at)), h("div", {}, x.what), h("div", { class: "tiny faint" }, x.by || ""))))
+      : h("p", { class: "small muted" }, t("no_history")),
+    h("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px" } }, h("button", { class: "btn", onclick: close }, t("close")))));
 }
 
 // ------------------------------------------------------------------ export

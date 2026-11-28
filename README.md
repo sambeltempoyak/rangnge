@@ -22,7 +22,9 @@ Successor of Transkrip 1.2.
 
 ## Who does the listening
 - **This computer** — free, private, offline (Whisper large-v3-turbo + sherpa-onnx speaker models).
-- **A laptop engine** — someone's laptop transcribes for others through shared Drive folders (Engine tab).
+- **Rangnge engine** — a laptop that transcribes for others. Its owner presses *Sync orders*; the engine
+  downloads only the ordered files into a temporary cache, transcribes, sends the result back, and deletes
+  the cache an hour later. Nothing runs in the background.
 - **Your own key** — your own OpenAI account; the key stays on your device and you pay OpenAI directly.
 
 ## Privacy
