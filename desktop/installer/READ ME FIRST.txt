@@ -35,7 +35,8 @@ In short:
 1. The engine uses your Sokola account: rezaarlianda@sokola.org.
    (Remember: the key stored on this laptop can open everything that
    account can reach, including Sokola's shared drives. Keep the laptop
-   locked, and press "Disconnect" in the Engine tab if it is ever lost.)
+   locked. If it is ever lost or stolen, remove the key from another
+   device: myaccount.google.com/permissions > Rangnge > Remove access.)
 2. In Google Cloud (console.cloud.google.com, signed in with your
    sokola.org account): project "Rangnge", switch on Google Drive API and
    Google Picker API, consent screen = External (so people outside
