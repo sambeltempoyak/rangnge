@@ -13,8 +13,8 @@ Successor of Transkrip 1.2.
 | [`docs/`](docs) | [Google setup](docs/GOOGLE-SETUP.md) · [file protocol](docs/ENGINE-PROTOCOL.md) · [design brief](docs/DESIGN.md) |
 
 ## Install the Windows app
-1. Download `Rangnge-2.0-windows.zip` from [Releases](https://github.com/sambeltempoyak/rangnge/releases).
-2. Unzip it, open the `Rangnge` folder, double-click **Install Rangnge.bat**.
+1. Download [`Rangnge-2.0-windows.zip`](https://github.com/sambeltempoyak/rangnge/releases/download/v2.0/Rangnge-2.0-windows.zip).
+2. Unzip it, open the `Rangnge` folder, read **READ ME FIRST.txt**, then double-click **Install Rangnge.bat**.
 3. Rangnge appears on the desktop and in the Start menu. It reuses Transkrip's downloaded speech model.
 4. To remove the old Transkrip: double-click **Uninstall old Transkrip.bat** (same folder).
 5. To remove Rangnge later: Windows Settings → Apps → Rangnge → Uninstall

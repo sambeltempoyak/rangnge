@@ -1,0 +1,72 @@
+RANGNGE 2.0 - first set-up
+(rangnge = "to hear" in Laboya, West Sumba)
+=====================================================================
+
+A. INSTALL (5 minutes)
+---------------------------------------------------------------------
+1. Double-click  "Install Rangnge.bat"  (in this folder).
+   - No administrator rights needed.
+   - Rangnge goes to  %LOCALAPPDATA%\Programs\Rangnge
+     and appears on your desktop and in the Start menu.
+   - If Windows says "Windows protected your PC": More info > Run anyway
+     (the app is not signed with a paid certificate).
+2. If the old Transkrip is still on this laptop, double-click
+   "Uninstall old Transkrip.bat". It first moves Transkrip's speech
+   model (1.6 GB) to Rangnge, so nothing is downloaded twice.
+   Your recordings and transcripts are never touched; removed folders go
+   to the Recycle Bin.
+3. Open Rangnge. The first transcription downloads the speech model once
+   (about 1.6 GB, unless Transkrip's was reused) and the small speaker
+   models (about 30 MB). After that it works offline.
+
+B. TWO WAYS TO USE IT
+---------------------------------------------------------------------
+- "My recordings" (top bar): transcribe recordings in a folder on this
+  laptop, as Transkrip did - now with speakers found automatically.
+- "Engine" (top bar): this laptop transcribes for other people who use
+  the Rangnge web app. Needs part C first.
+
+C. SET UP THE ENGINE (once, about 30 minutes, needs a browser)
+---------------------------------------------------------------------
+Full guide with pictures-in-words: docs/GOOGLE-SETUP.md in
+https://github.com/sambeltempoyak/rangnge
+
+In short:
+1. Make a new free Gmail only for the engine
+   (suggested: rangnge.engine@gmail.com). If you choose another address,
+   tell Claude so the web app is updated.
+2. In Google Cloud (console.cloud.google.com, signed in with your
+   sokola.org account): project "Rangnge", switch on Google Drive API and
+   Google Picker API, consent screen = External, add test users
+   (you, Berta, the engine Gmail), add the Drive scopes.
+3. Create an OAuth client of type "Desktop app" called "Rangnge engine".
+   Copy its client ID and client secret.
+4. In Rangnge: Engine > "Connect Google account" > paste both > a browser
+   opens > sign in WITH THE ENGINE GMAIL > allow.
+   Google warns "hasn't verified this app": Advanced > Go to Rangnge.
+   That is expected: it is your own app.
+   While the Google app is in Testing, repeat this every 7 days.
+5. For the web app (so Berta can send orders): create the Web client and
+   the API key (guide steps 4-5), switch on GitHub Pages
+   (repo Settings > Pages > Source: GitHub Actions), and send Claude the
+   client ID, API key and project number.
+
+D. DAILY USE OF THE ENGINE
+---------------------------------------------------------------------
+- Press "Sync orders" when you want to work for others. Nothing runs in
+  the background otherwise.
+- Orders appear on the left, by person. They are downloaded into
+  %LOCALAPPDATA%\Rangnge\Engine cache, transcribed, and sent back.
+- On a phone hotspot Rangnge asks before downloading, and waits for
+  "Send back" before uploading. Use Wi-Fi when you can.
+- Cached recordings are deleted one hour after sending
+  (or now, with "Clear cache"). Only the history stays.
+
+E. REMOVE
+---------------------------------------------------------------------
+Windows Settings > Apps > Rangnge > Uninstall
+(or "Uninstall Rangnge.bat"). Your recordings, transcripts and project
+files are never deleted.
+
+Problems: Rangnge > Activity > "Open technical log", and send it to
+Claude.
