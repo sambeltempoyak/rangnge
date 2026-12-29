@@ -4,17 +4,24 @@
 const SCOPES = "https://www.googleapis.com/auth/drive.file openid email profile";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-const FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,parents,driveId,webViewLink";
+const FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,parents,driveId,webViewLink,md5Checksum,properties";
 export const FOLDER = "application/vnd.google-apps.folder";
+const CHUNK = 8 * 1024 * 1024;           // uploads go in pieces of 8 MB (Google wants multiples of 256 KB)
 
+const scripts = {};
 function loadScript(src) {
-  return new Promise((ok, fail) => {
-    if (document.querySelector(`script[src="${src}"]`)) return ok();
+  return scripts[src] ||= new Promise((ok, fail) => {
     const s = document.createElement("script");
-    s.src = src; s.async = true; s.onload = ok; s.onerror = () => fail(new Error("could not load " + src));
+    s.src = src; s.async = true; s.onload = ok;
+    s.onerror = () => { delete scripts[src]; s.remove(); fail(new Error("could not load " + src)); };
     document.head.append(s);
   });
 }
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Google lets a page work for about an hour, then wants to be asked again. That opens a small window,
+ *  which browsers only allow right after a tap, so background saving must not try it by itself. */
+export class NeedsSignIn extends Error { constructor() { super("Google sign-in needs refreshing"); this.code = "signin"; } }
 
 export class DriveBackend {
   constructor(cfg) {
@@ -61,20 +68,37 @@ export class DriveBackend {
     localStorage.removeItem("rangnge.signedIn");
   }
 
-  async tok() {
-    if (!this.token || Date.now() > this.expires) await this._request("");
+  /** Ask Google again; call this from a tap. */
+  async renew() { await this._request(""); }
+
+  async tok(quiet) {
+    if (this.token && Date.now() < this.expires) return this.token;
+    if (quiet || (navigator.userActivation && !navigator.userActivation.isActive)) throw new NeedsSignIn();
+    await (this.renewing ||= this.renew().finally(() => { this.renewing = null; }));
     return this.token;
   }
 
+  /** One Drive call. Short hiccups (busy server, dropped connection) are tried again; `quiet` = never open a sign-in window. */
   async api(path, opt = {}, base = API) {
+    const { quiet, ...init } = opt;
     const url = base + path + (path.includes("?") ? "&" : "?") + "supportsAllDrives=true";
-    const r = await fetch(url, { ...opt, headers: { Authorization: `Bearer ${await this.tok()}`, ...(opt.headers || {}) } });
-    if (!r.ok) {
-      let msg = r.status + "";
-      try { msg = (await r.json()).error.message; } catch {}
+    const again = !init.method || init.method === "GET" || init.method === "PATCH" || init.method === "DELETE";   // safe to repeat; making a file is not
+    for (let i = 0; ; i++) {
+      let r;
+      const token = await this.tok(quiet);
+      try { r = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } }); }
+      catch (e) {
+        if (again && i < 2) { await wait(800 * 2 ** i); continue; }
+        const err = new Error("no connection"); err.code = "offline"; throw err;
+      }
+      if (r.ok) return r;
+      if (r.status === 401 && i < 2) { if (this.token === token) this.expires = 0; continue; }     // key ended early
+      let msg = r.status + "", reason = "";
+      try { const j = (await r.json()).error; msg = j.message; reason = j.errors?.[0]?.reason || ""; } catch {}
+      const busy = r.status === 429 || r.status >= 500 || /rateLimitExceeded/i.test(reason);
+      if (busy && (again || r.status === 429) && i < 3) { await wait(1000 * 2 ** i + Math.random() * 400); continue; }
       const e = new Error(msg); e.status = r.status; throw e;
     }
-    return r;
   }
 
   // ---------- folders and files
@@ -83,7 +107,7 @@ export class DriveBackend {
     return (await this.api(`/files?fields=${FIELDS}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
   }
 
-  async getMeta(id) { return (await this.api(`/files/${id}?fields=${FIELDS}`)).json(); }
+  async getMeta(id, opt) { return (await this.api(`/files/${id}?fields=${FIELDS},trashed`, opt)).json(); }
 
   async list(folderId) {
     const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
@@ -97,7 +121,14 @@ export class DriveBackend {
   }
 
   async readText(id) { return (await this.api(`/files/${id}?alt=media`)).text(); }
-  async readBlob(id) { return (await this.api(`/files/${id}?alt=media`)).blob(); }
+  async readBlob(id, onProgress) {
+    const r = await this.api(`/files/${id}?alt=media`), total = +r.headers.get("Content-Length");
+    if (!onProgress || !total || !r.body) return r.blob();
+    const parts = [], rd = r.body.getReader();
+    let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProgress(Math.min(1, got / total)); }
+    return new Blob(parts, { type: r.headers.get("Content-Type") || "" });
+  }
 
   async createText(folderId, name, text, mime = "text/plain") {
     const meta = { name, parents: [folderId], mimeType: mime };
@@ -106,28 +137,35 @@ export class DriveBackend {
     return (await this.api(`/files?uploadType=multipart&fields=${FIELDS}`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${b}` }, body }, UPLOAD)).json();
   }
 
-  async updateText(id, text, mime = "text/plain") {
-    return (await this.api(`/files/${id}?uploadType=media&fields=${FIELDS}`, { method: "PATCH", headers: { "Content-Type": `${mime}; charset=UTF-8` }, body: text }, UPLOAD)).json();
+  async updateText(id, text, mime = "text/plain", { quiet } = {}) {
+    return (await this.api(`/files/${id}?uploadType=media&fields=${FIELDS}`, { method: "PATCH", quiet, headers: { "Content-Type": `${mime}; charset=UTF-8` }, body: text }, UPLOAD)).json();
   }
 
-  async upload(folderId, file, onProgress) {
-    const tok = await this.tok();
+  /** Upload in pieces. When the connection drops, it asks Google how much arrived and goes on from there. */
+  async upload(folderId, file, onProgress, { name = file.name } = {}) {
     const init = await fetch(`${UPLOAD}/files?uploadType=resumable&supportsAllDrives=true&fields=${FIELDS}`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json; charset=UTF-8",
+      headers: { Authorization: `Bearer ${await this.tok()}`, "Content-Type": "application/json; charset=UTF-8",
         "X-Upload-Content-Type": file.type || "application/octet-stream", "X-Upload-Content-Length": String(file.size) },
-      body: JSON.stringify({ name: file.name, parents: [folderId], mimeType: file.type || undefined }),
+      body: JSON.stringify({ name, parents: [folderId], mimeType: file.type || undefined }),
     });
     if (!init.ok) throw new Error("upload refused (" + init.status + ")");
     const loc = init.headers.get("Location");
-    return new Promise((ok, fail) => {
-      const x = new XMLHttpRequest();
-      x.open("PUT", loc);
-      x.upload.onprogress = (e) => e.lengthComputable && onProgress && onProgress(e.loaded / e.total);
-      x.onload = () => (x.status < 300 ? ok(JSON.parse(x.responseText)) : fail(new Error("upload failed (" + x.status + ")")));
-      x.onerror = () => fail(new Error("the connection dropped during upload"));
-      x.send(file);
-    });
+    let at = 0, tries = 0;
+    for (;;) {
+      const r = await put(loc, file.slice(at, at + CHUNK), at, file.size, (n) => onProgress && onProgress((at + n) / file.size));
+      if (r.status === 200 || r.status === 201) return JSON.parse(r.text);
+      if (r.status === 308) { const now = r.received; if (now > at) tries = 0; at = now; if (tries++ < 8) continue; }
+      if (r.status === 404 || r.status === 410) throw new Error("Google closed this upload; please add the file again");
+      if (r.status && r.status < 500 && r.status !== 429 && r.status !== 308) throw new Error("upload failed (" + r.status + ")");
+      if (++tries > 8) throw new Error("the connection kept dropping during upload");
+      onProgress && onProgress(at / file.size, true);
+      if (navigator.onLine === false) await Promise.race([new Promise((ok) => addEventListener("online", ok, { once: true })), wait(60000)]);
+      else await wait(Math.min(30000, 1000 * 2 ** tries));
+      const q = await put(loc, null, 0, file.size);                       // how much is already there?
+      if (q.status === 200 || q.status === 201) return JSON.parse(q.text);
+      if (q.status === 308) at = q.received;
+    }
   }
 
   // share one file with the engine account (only the files of an order, never the whole folder)
@@ -138,17 +176,20 @@ export class DriveBackend {
     })).json();
   }
 
+  /** Take the engine's access away again once its work is back. Files in shared drives keep the drive's own members. */
+  async unshare(fileId, email) {
+    const r = await (await this.api(`/files/${fileId}/permissions?fields=permissions(id,emailAddress,role,permissionDetails(inherited))`)).json();
+    for (const p of r.permissions || []) {
+      if ((p.emailAddress || "").toLowerCase() !== email.toLowerCase() || p.role === "owner") continue;
+      if (p.permissionDetails?.length && p.permissionDetails.every((d) => d.inherited)) continue;
+      await this.api(`/files/${fileId}/permissions/${p.id}`, { method: "DELETE" });
+    }
+  }
+
   // public file properties: how the engine finds orders meant for it
   async setProperties(fileId, props) {
     return (await this.api(`/files/${fileId}?fields=id`, { method: "PATCH", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ properties: props }) })).json();
-  }
-
-  async sharedWith(fileId) {
-    try {
-      const r = await (await this.api(`/files/${fileId}/permissions?fields=permissions(emailAddress,role,type)`)).json();
-      return (r.permissions || []).map((p) => (p.emailAddress || "").toLowerCase());
-    } catch { return null; }      // shared drives may hide this; treat as unknown
   }
 
   // ---------- Google Picker: the only way the person grants Rangnge an existing folder/file
@@ -176,4 +217,17 @@ export class DriveBackend {
       b.build().setVisible(true);
     });
   }
+}
+
+function put(url, body, from, total, onProgress) {
+  return new Promise((ok) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", url);
+    x.setRequestHeader("Content-Range", body && body.size ? `bytes ${from}-${from + body.size - 1}/${total}` : `bytes */${total}`);
+    if (body && onProgress) x.upload.onprogress = (e) => onProgress(e.loaded);
+    x.onload = () => { const m = /-(\d+)$/.exec(x.getResponseHeader("Range") || ""); ok({ status: x.status, text: x.responseText, received: m ? +m[1] + 1 : 0 }); };
+    x.onerror = x.ontimeout = () => ok({ status: 0 });
+    x.timeout = 10 * 60 * 1000;
+    x.send(body);
+  });
 }

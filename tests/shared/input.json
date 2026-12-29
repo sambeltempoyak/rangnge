@@ -1,0 +1,20 @@
+{
+  "about": "One made-up conversation, used by the web tests and the desktop tests, so both apps give the same answers. No real person is in here.",
+  "md": "---\nsource: \"uji Rambu.m4a\"\nstatus: draft\n---\n\n# uji Rambu\n\n[00:00:02] **Ejak:** Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?\n[00:00:07] **Ibu Rambu:** Uma ini dari kakek. Motip di pintu itu motip lama.\n[00:00:14] **Ibu Rambu:** Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana.\n[00:00:21] **Speaker 3:** Marapu jaga uma, kata orang di Praijing.\n[00:00:21] **Ejak:** Oh, begitu.\n[00:00:30] RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan\n[00:00:41] **Ejak:** Terima kasih, Ibu Rambu & semua <3.\n",
+  "segments": [
+    {"start": 2.1, "end": 6.0, "text": " Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?", "avg_logprob": -0.2, "no_speech_prob": 0.01, "words": [[2.1, 2.6, " Selamat", 0.98], [2.6, 3.0, " pagi,", 0.97], [3.1, 3.4, " Ibu", 0.95], [3.4, 3.9, " Rambu.", 0.6], [4.2, 4.6, " Uma", 0.5], [4.6, 4.9, " ini", 0.9], [4.9, 5.4, " dibangun", 0.96], [5.4, 6.0, " kapan?", 0.98]]},
+    {"start": 7.2, "end": 13.0, "text": " Uma ini dari kakek. Motif di pintu itu motif lama.", "avg_logprob": -0.4, "no_speech_prob": 0.01, "words": [[7.2, 7.6, " Uma", 0.4], [7.6, 7.9, " ini", 0.5], [7.9, 8.2, " dari", 0.5], [8.2, 8.8, " kakek.", 0.6], [9.3, 9.8, " Motif", 0.3], [9.8, 10.0, " di", 0.5], [10.0, 10.5, " pintu", 0.5], [10.5, 10.8, " itu", 0.6], [10.8, 11.3, " motif", 0.4], [11.3, 11.8, " lama.", 0.7]]},
+    {"start": 14.4, "end": 20.0, "text": " Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana.", "avg_logprob": -1.2, "no_speech_prob": 0.05, "words": [[14.4, 14.9, " Waktu", 0.9], [14.9, 15.2, " itu", 0.9], [15.2, 15.5, " Pak", 0.9], [15.5, 16.0, " Dato", 0.7], [16.0, 16.4, " masih", 0.9], [16.4, 16.9, " muda,", 0.9], [17.2, 17.5, " saya", 0.9], [17.5, 18.0, " dengar", 0.9], [18.0, 18.3, " dari", 0.9], [18.3, 18.8, " Rambu", 0.8], [18.8, 19.3, " Ana.", 0.8]]},
+    {"start": 21.0, "end": 27.0, "text": " Marapu jaga uma, kata orang di Praijing. Oh, begitu.", "avg_logprob": -0.3, "no_speech_prob": 0.02, "words": [[21.0, 21.6, " Marapu", 0.8], [21.6, 22.0, " jaga", 0.9], [22.0, 22.4, " uma,", 0.8], [22.6, 23.0, " kata", 0.9], [23.0, 23.4, " orang", 0.9], [23.4, 23.6, " di", 0.9], [23.6, 24.4, " Praijing.", 0.7], [25.5, 25.8, " Oh,", 0.9], [25.8, 26.4, " begitu.", 0.9]]},
+    {"start": 30.2, "end": 36.0, "text": " RAMBU itu nama kehormatan, kata Kak Ningsih.", "avg_logprob": -0.3, "no_speech_prob": 0.02, "words": null},
+    {"start": 41.0, "end": 44.0, "text": " Terima kasih, Ibu Rambu dan semua.", "avg_logprob": -0.3, "no_speech_prob": 0.7, "words": null}
+  ],
+  "duration": 50,
+  "profiles": [{"name": "Ejak", "code": "R01"}, {"name": "Ibu Rambu", "code": "P01"}, {"name": "Kak Ningsih", "code": ""}, {"name": "Rambu Ana", "code": "P01"}],
+  "hide": ["Praijing"],
+  "glossary": [["uma", "uma (rumah)"], ["pak dato", "Bapak Dato"]],
+  "rename": {"Ejak": "Ibu Rambu", "Ibu Rambu": "Ejak"},
+  "replace": [{"find": "itu", "rep": "tersebut", "word": true, "matchCase": false}, {"find": "Rambu", "rep": "Rambú", "word": false, "matchCase": true}],
+  "split": [{"line": 1, "at": 20, "now": null}, {"line": 0, "at": 25, "now": null}, {"line": 5, "at": 10, "now": 33.4}, {"line": 5, "at": 10, "now": null}, {"line": 3, "at": 0, "now": null}],
+  "merge": [1, 5, 0]
+}

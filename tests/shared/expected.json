@@ -1,0 +1,575 @@
+{
+ "roundTrip": "---\nsource: \"uji Rambu.m4a\"\nstatus: draft\n---\n\n# uji Rambu\n\n[00:00:02] **Ejak:** Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?\n[00:00:07] **Ibu Rambu:** Uma ini dari kakek. Motip di pintu itu motip lama.\n[00:00:14] **Ibu Rambu:** Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana.\n[00:00:21] **Speaker 3:** Marapu jaga uma, kata orang di Praijing.\n[00:00:21] **Ejak:** Oh, begitu.\n[00:00:30] RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan\n[00:00:41] **Ejak:** Terima kasih, Ibu Rambu & semua <3.\n",
+ "glossary": {
+  "r": 4,
+  "lines": [
+   [
+    2,
+    "Ejak",
+    "Selamat pagi, Ibu Rambu. Uma (rumah) ini dibangun kapan?"
+   ],
+   [
+    7,
+    "Ibu Rambu",
+    "Uma (rumah) ini dari kakek. Motip di pintu itu motip lama."
+   ],
+   [
+    14,
+    "Ibu Rambu",
+    "Waktu itu Bapak Dato masih muda, saya dengar dari Rambu Ana."
+   ],
+   [
+    21,
+    "Speaker 3",
+    "Marapu jaga uma (rumah), kata orang di Praijing."
+   ],
+   [
+    21,
+    "Ejak",
+    "Oh, begitu."
+   ],
+   [
+    30,
+    null,
+    "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+   ],
+   [
+    41,
+    "Ejak",
+    "Terima kasih, Ibu Rambu & semua <3."
+   ]
+  ]
+ },
+ "glossaryTwice": {
+  "r": 0,
+  "lines": [
+   [
+    2,
+    "Ejak",
+    "Selamat pagi, Ibu Rambu. Uma (rumah) ini dibangun kapan?"
+   ],
+   [
+    7,
+    "Ibu Rambu",
+    "Uma (rumah) ini dari kakek. Motip di pintu itu motip lama."
+   ],
+   [
+    14,
+    "Ibu Rambu",
+    "Waktu itu Bapak Dato masih muda, saya dengar dari Rambu Ana."
+   ],
+   [
+    21,
+    "Speaker 3",
+    "Marapu jaga uma (rumah), kata orang di Praijing."
+   ],
+   [
+    21,
+    "Ejak",
+    "Oh, begitu."
+   ],
+   [
+    30,
+    null,
+    "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+   ],
+   [
+    41,
+    "Ejak",
+    "Terima kasih, Ibu Rambu & semua <3."
+   ]
+  ]
+ },
+ "rename": {
+  "r": 5,
+  "lines": [
+   [
+    2,
+    "Ibu Rambu",
+    "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+   ],
+   [
+    7,
+    "Ejak",
+    "Uma ini dari kakek. Motip di pintu itu motip lama."
+   ],
+   [
+    14,
+    "Ejak",
+    "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+   ],
+   [
+    21,
+    "Speaker 3",
+    "Marapu jaga uma, kata orang di Praijing."
+   ],
+   [
+    21,
+    "Ibu Rambu",
+    "Oh, begitu."
+   ],
+   [
+    30,
+    null,
+    "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+   ],
+   [
+    41,
+    "Ibu Rambu",
+    "Terima kasih, Ibu Rambu & semua <3."
+   ]
+  ]
+ },
+ "doubt": [
+  1,
+  2,
+  6
+ ],
+ "learned": [
+  {
+   "heard": "motif",
+   "correct": "motip",
+   "n": 2
+  }
+ ],
+ "text": "uji Rambu\n\nEjak: Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?\n\nIbu Rambu: Uma ini dari kakek. Motip di pintu itu motip lama. Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana.\n\nSpeaker 3: Marapu jaga uma, kata orang di Praijing.\n\nEjak: Oh, begitu.\n\nRAMBU itu nama kehormatan, kata Kak Ningsih. baris tambahan\n\nEjak: Terima kasih, Ibu Rambu & semua <3.\n",
+ "srt": "1\n00:00:02,100 --> 00:00:06,200\nEjak: Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?\n\n2\n00:00:07,200 --> 00:00:12,000\nIbu Rambu: Uma ini dari kakek. Motip di pintu itu motip lama.\n\n3\n00:00:14,400 --> 00:00:19,500\nIbu Rambu: Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana.\n\n4\n00:00:21,000 --> 00:00:24,600\nSpeaker 3: Marapu jaga uma, kata orang di Praijing.\n\n5\n00:00:25,500 --> 00:00:26,600\nEjak: Oh, begitu.\n\n6\n00:00:30,000 --> 00:00:34,738\nRAMBU itu nama kehormatan, kata Kak Ningsih. baris tambahan\n\n7\n00:00:41,000 --> 00:00:43,892\nEjak: Terima kasih, Ibu Rambu & semua <3.\n",
+ "replace": [
+  {
+   "r": 3,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu tersebut motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu tersebut Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU tersebut nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": 3,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambú. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambú Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambú & semua <3."
+    ]
+   ]
+  }
+ ],
+ "split": [
+  {
+   "r": true,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek."
+    ],
+    [
+     9,
+     "Ibu Rambu",
+     "Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": true,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu."
+    ],
+    [
+     4,
+     "Ejak",
+     "Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": true,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu"
+    ],
+    [
+     33,
+     null,
+     "nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": true,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu"
+    ],
+    [
+     31,
+     null,
+     "nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": false,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  }
+ ],
+ "merge": [
+  {
+   "r": 48,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan? Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": 11,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu. RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  },
+  {
+   "r": -1,
+   "lines": [
+    [
+     2,
+     "Ejak",
+     "Selamat pagi, Ibu Rambu. Uma ini dibangun kapan?"
+    ],
+    [
+     7,
+     "Ibu Rambu",
+     "Uma ini dari kakek. Motip di pintu itu motip lama."
+    ],
+    [
+     14,
+     "Ibu Rambu",
+     "Waktu itu Pak Dato masih muda, saya dengar dari Rambu Ana."
+    ],
+    [
+     21,
+     "Speaker 3",
+     "Marapu jaga uma, kata orang di Praijing."
+    ],
+    [
+     21,
+     "Ejak",
+     "Oh, begitu."
+    ],
+    [
+     30,
+     null,
+     "RAMBU itu nama kehormatan, kata Kak Ningsih.\nbaris tambahan"
+    ],
+    [
+     41,
+     "Ejak",
+     "Terima kasih, Ibu Rambu & semua <3."
+    ]
+   ]
+  }
+ ],
+ "anonymous": {
+  "text": "R01: Selamat pagi, P01. Uma ini dibangun kapan?\n\nP01: Uma ini dari kakek. Motip di pintu itu motip lama. Waktu itu Pak Dato masih muda, saya dengar dari P04.\n\nP02: Marapu jaga uma, kata orang di […].\n\nR01: Oh, begitu.\n\n[…] itu nama kehormatan, kata P03. baris tambahan\n\nR01: Terima kasih, P01 & semua <3.\n",
+  "codes": {
+   "Ejak": "R01",
+   "Ibu Rambu": "P01",
+   "Speaker 3": "P02",
+   "Kak Ningsih": "P03",
+   "Rambu Ana": "P04"
+  },
+  "title": "uji […]",
+  "key": "code,name\nR01,Ejak\nP01,Ibu Rambu\nP02,Speaker 3\nP03,Kak Ningsih\nP04,Rambu Ana\n",
+  "check": [
+   {
+    "word": "Dato",
+    "n": 1
+   }
+  ]
+ },
+ "stem": [
+  "transcript",
+  "rekaman 3"
+ ]
+}

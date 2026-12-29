@@ -6,6 +6,20 @@ export const setKey = (k) => { try { k ? localStorage.setItem(KEY, k) : localSto
 
 const LIMIT = 24 * 1024 * 1024;   // OpenAI accepts up to 25 MB per request
 const PIECE = 600;                // seconds per piece when a big file must be cut
+const KNOWN = new Set(["id", "ms", "en"]);   // the service refuses languages off its list (Javanese, Sundanese): let it guess those
+
+/** A quiet moment near `at` (up to 20 s before it), so a word is not cut in two. */
+export function quietCut(mono, at, rate) {
+  if (at >= mono.length) return mono.length;
+  const win = Math.round(rate * 0.2), from = Math.max(0, at - rate * 20);
+  let best = at, low = Infinity;
+  for (let s = from; s + win <= at; s += win) {
+    let e = 0;
+    for (let i = s; i < s + win; i += 4) e += mono[i] * mono[i];
+    if (e < low) { low = e; best = s + (win >> 1); }
+  }
+  return best;
+}
 
 async function send(blob, filename, lang, prompt, key) {
   const fd = new FormData();
@@ -14,7 +28,7 @@ async function send(blob, filename, lang, prompt, key) {
   fd.append("response_format", "verbose_json");
   fd.append("timestamp_granularities[]", "segment");
   fd.append("timestamp_granularities[]", "word");
-  if (lang && lang !== "auto") fd.append("language", lang);
+  if (KNOWN.has(lang)) fd.append("language", lang);
   if (prompt) fd.append("prompt", prompt.slice(0, 800));
   const r = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: fd });
   if (!r.ok) {
@@ -46,7 +60,7 @@ async function pieces(blob) {
   const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
   const mono = (await off.startRendering()).getChannelData(0);
   const out = [];
-  for (let s = 0; s < mono.length; s += PIECE * rate) out.push({ offset: s / rate, blob: wav(mono.subarray(s, s + PIECE * rate), rate) });
+  for (let s = 0; s < mono.length;) { const e = quietCut(mono, s + PIECE * rate, rate); out.push({ offset: s / rate, blob: wav(mono.subarray(s, e), rate) }); s = e; }
   return { out, duration: audio.duration };
 }
 
