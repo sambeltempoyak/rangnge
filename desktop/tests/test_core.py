@@ -115,3 +115,11 @@ def test_checkpoints_leave_with_the_recording(tmp_path, monkeypatch):
     a.write_bytes(b"longer")
     assert core.checkpoint_file(a, {}) != old, "another recording under the same name starts afresh"
     assert core.drop_checkpoints(d) == 1 and core.checkpoint_file(b, {}).exists()
+
+
+def test_a_model_without_its_word_list_is_not_complete(tmp_path):
+    for f in ("model.bin", "config.json", "tokenizer.json"):
+        (tmp_path / f).write_text("x")
+    assert core.valid_model_dir(tmp_path) is None
+    (tmp_path / "vocabulary.txt").write_text("x")
+    assert core.valid_model_dir(tmp_path) == tmp_path and "vocabulary.*" in core.MODEL_FILES

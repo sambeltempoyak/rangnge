@@ -590,7 +590,7 @@ CPU_REPOS = {
     "medium": "Systran/faster-whisper-medium",
     "small": "Systran/faster-whisper-small",
 }
-MODEL_FILES = ["config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"]
+MODEL_FILES = ["config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.*"]     # .json for the large models, .txt for small and medium
 
 
 def valid_model_dir(folder) -> Path | None:
@@ -599,8 +599,7 @@ def valid_model_dir(folder) -> Path | None:
         return None
     p = Path(folder)
     for cand in [p] + ([c for c in sorted(p.iterdir()) if c.is_dir()] if p.is_dir() else []):
-        if (cand / "model.bin").is_file() and (cand / "config.json").is_file() and (
-                (cand / "tokenizer.json").is_file() or list(cand.glob("vocabulary.*"))):
+        if (cand / "model.bin").is_file() and (cand / "config.json").is_file() and list(cand.glob("vocabulary.*")):
             return cand
     return None
 

@@ -2462,7 +2462,7 @@ class MainWindow(QMainWindow):
             "If the automatic download keeps failing, download the model in your browser:<br><br>"
             f"1. Open <a href='{url}'>{url}</a><br>"
             "2. Download these files (click each, then the download arrow):<br>"
-            f"&nbsp;&nbsp;&nbsp;<b>{', '.join(MODEL_FILES)}</b><br>"
+            f"&nbsp;&nbsp;&nbsp;<b>{', '.join(MODEL_FILES).replace('.*', ' (.json or .txt)')}</b><br>"
             "3. Put them together in one new folder, e.g. Documents\\Rangnge model.<br>"
             "4. Press <b>Choose folder</b> and select that folder.")
         box.setTextInteractionFlags(Qt.TextBrowserInteraction)
@@ -2479,7 +2479,7 @@ class MainWindow(QMainWindow):
         found = valid_model_dir(d)
         if not found:
             QMessageBox.warning(self, APP_NAME, "That folder doesn't contain a complete model.\n\n"
-                                "It needs at least model.bin, config.json and tokenizer.json.")
+                                "It needs at least model.bin, config.json, tokenizer.json and vocabulary.json (or .txt).")
             return False
         self.set_model_dir(str(found))
         self.log(f"Model folder set: {found}")

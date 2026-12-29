@@ -30,6 +30,7 @@
 - Hear a few lines again in another language or with a more careful model.
 - Picks up what the web app changed; keeps a copy when both changed the same transcript; says so when a file
   cannot be saved.
+- The Small and Medium models work (they were downloaded without their word list, so they could not start).
 - Letters are drawn at their normal weight (the font file used to show its thinnest cut).
 
 ## 2.0 · 28 Nov 2026
