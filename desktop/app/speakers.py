@@ -170,19 +170,19 @@ def _runs(words, turns):
     return out
 
 
-def label_lines(segments: list[dict], turns: list[tuple[float, float, int]]):
+def label_lines(segments: list[dict], turns: list[tuple[float, float, int]], known: dict[int, int] | None = None):
     """Give every transcript line a speaker; split a Whisper segment where the voice changes.
 
     Returns (lines, order) where lines = [(start, "Speaker N" or None, text)] and order maps
     the detector's speaker index to N (numbered by first appearance).
     """
-    order: dict[int, int] = {}
+    order: dict[int, int] = dict(known or {})
 
     def name(k):
         if k is None:
             return None
         if k not in order:
-            order[k] = len(order) + 1
+            order[k] = max(order.values(), default=0) + 1
         return f"Speaker {order[k]}"
 
     lines = []
@@ -213,7 +213,7 @@ def relabel_markdown(md: str, result: dict) -> str:
     voices = result.get("voices") or {}
 
     def name(k):
-        lab = f"Speaker {order.setdefault(k, len(order) + 1)}"
+        lab = f"Speaker {order.setdefault(k, max(order.values(), default=0) + 1)}"
         return (voices.get(lab) or {}).get("confirmed") or lab
     d = transcript.parse(md)
     seen = result.get("order")

@@ -5,8 +5,8 @@ style: B. Sokola, in Pawon's grammar
 for: Ejak, Berta and other researchers (Sokola and beyond)
 live: GitHub Pages (web), Releases (Windows)
 repo: sambeltempoyak/rangnge (public)
-version: 2.0
-updated: 2026-11-27
+version: 2.1
+updated: 2026-12-29
 ---
 # Rangnge — design brief
 
@@ -54,10 +54,11 @@ Desktop app: Obsidian-style three panes, gradient top bar, star-orange primary a
 
 ## 8. Features
 Upload to own Drive · player with doubt marks on the timeline, speed, follow · editable lines with
-coloured speaker chips · "Who is speaking?" with listen buttons and library suggestions · send to a
+coloured speaker chips · next unsure passage · find and replace, undo, split and join · corrections it learns
+from you, offered for the glossary · "Who is speaking?" with listen buttons and library suggestions · send to a
 laptop engine (with a share helper) · own-key OpenAI transcription in the browser · glossary ·
-speaker profiles (name, role, code, colour) · opt-in voice library · export: .md, clean .txt,
-anonymous .txt + separate key, .srt · copy line as quote with reference · English / Indonesia · day / night.
+speaker profiles (name, role, code, colour) · opt-in voice library · export: Word, .md, clean .txt,
+anonymous Word or .txt (names inside the text too) + separate key, .srt · copy line as quote with reference · English / Indonesia · day / night.
 
 ## 9. Signature elements
 `rangnge-arcs` (logo motif) · `rangnge-dawn` (page) · `rangnge-star-action` · `rangnge-speaker-chips` ·

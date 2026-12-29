@@ -37,7 +37,8 @@ Use your **sokola.org** account for all of this, so the app belongs to Sokola.
 6. **Test users**: add Berta's address and your own. While the app is in *Testing*, only test users
    can sign in (up to 100 people) — perfect for now.
 7. Later, to let anyone sign in: **Publish app**. Google may ask for a short brand check
-   (name, logo, privacy page). Tell Claude when you want this; we will write the privacy page.
+   (name, logo, privacy page). The privacy page is ready:
+   `https://sambeltempoyak.github.io/rangnge/privacy.html` (paste it under **Branding → Privacy policy**).
 
 ## 4. The client ID (value 1)
 1. **APIs & Services → Credentials → Create credentials → OAuth client ID**.

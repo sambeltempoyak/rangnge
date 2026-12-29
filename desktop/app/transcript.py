@@ -415,3 +415,25 @@ def to_srt(d: Doc, duration: float | None, segments) -> str:
         text = re.sub(r"\n+", " ", ln.text.strip())
         out.append(f"{i + 1}\n{ts(start[i])} --> {ts(end)}\n{ln.spk + ': ' if ln.spk else ''}{text}\n")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- hearing a passage again
+def replace_span(d: Doc, a: float, b: float, new: list[Line]) -> None:
+    """Put new lines where the lines that start in [a, b) were."""
+    keep = [ln for ln in d.lines if not a <= ln.t < b]
+    at = sum(1 for ln in keep if ln.t < a)
+    d.lines = keep[:at] + new + keep[at:]
+
+
+def splice_segments(old: list[dict], a: float, b: float, new: list[dict]) -> list[dict]:
+    """The machine's own record of the same change, so doubts and word times stay right."""
+    out = []
+    for s in old or []:
+        if s["end"] <= a or s["start"] >= b:
+            out.append(s)
+            continue
+        ws = s.get("words") or []
+        for part in ([w for w in ws if w[0] < a], [w for w in ws if w[0] >= b]):    # a segment that reaches over the edge
+            if part:
+                out.append({**s, "start": part[0][0], "end": part[-1][1], "words": part, "text": "".join(w[2] for w in part).strip()})
+    return sorted(out + new, key=lambda s: s["start"])
