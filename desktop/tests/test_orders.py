@@ -280,3 +280,21 @@ def test_the_web_app_can_say_every_reason_in_indonesian():
     tell = re.search(r"TELL = \{(.*?)\}", view, re.S).group(1)
     said = re.findall(r': "([^"]+)"', tell) + re.findall(r'tell="([^"]+)"', code) + re.findall(r'"(The engine (?:stopped|could not finish)[^"]+)"', code + view)
     assert len(said) >= 8 and [s for s in said if s not in web] == []
+
+
+def test_two_threads_can_write_the_order_book_at_once(tmp_path):
+    import threading
+    book = orders.OrderBook(tmp_path / "engine-orders.json")
+    book.orders = {str(n): {"id": str(n), "state": "listed"} for n in range(6)}
+    wrong = []
+
+    def work(n):
+        try:
+            for k in range(25):
+                book.set(book.orders[str(n)], ("downloaded", "transcribing")[k % 2], **{f"note{k}": k})
+        except Exception as e:  # noqa: BLE001
+            wrong.append(e)
+    ts = [threading.Thread(target=work, args=(n,)) for n in range(6)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert wrong == [] and [f.name for f in tmp_path.iterdir()] == ["engine-orders.json"]
+    assert all(o["note24"] == 24 for o in orders.OrderBook(book.path).orders.values())

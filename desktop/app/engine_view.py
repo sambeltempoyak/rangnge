@@ -282,6 +282,8 @@ class EngineView(QWidget):
             left = len(self.book.by_state("listed"))
             if left:
                 self.sub.setText(f"{left} recording(s) could not be downloaded; see their notes. Press Sync to try again.")
+            if not (self.win.queue or self.win.running):       # a transcript that was ready before the last download ended
+                self.offer_send(auto=True)
             return
         o = waiting[0]
 
@@ -414,6 +416,7 @@ class EngineView(QWidget):
         if not (self.book.by_state("transcribed") or self.untold()):
             self.sub.setText("Nothing waiting to be sent.")
             return
+        tried = {o["id"] for o in (*self.book.by_state("transcribed"), *self.untold())}
 
         def sent(res):
             n, trouble = res
@@ -423,6 +426,9 @@ class EngineView(QWidget):
                 self.log(t)
             self.sub.setText(f"Sent {n} transcript(s) back. Cached files are deleted an hour after sending (or now, with Clear cache)."
                              + (f" {len(trouble)} could not be sent; they stay here, press Send back to try again." if trouble else ""))
+            later = {o["id"] for o in (*self.book.by_state("transcribed"), *self.untold())} - tried
+            if later and not (self.win.queue or self.win.running):         # finished while the others were being sent
+                self.offer_send(auto=True)
 
         self.run_bg(lambda: orders.send_all(d, self.book, self.say), sent,
                     "Sending transcripts back…")

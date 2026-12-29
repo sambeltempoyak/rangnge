@@ -20,6 +20,7 @@ import json
 import re
 import shutil
 import socket
+import threading
 from pathlib import Path
 
 from core import (APP_NAME, AUDIO_EXTS, PROJECT_FILE, SIDECAR_SUFFIX, TRANSCRIPT_SUFFIX, VOICES_FILE, app_data_dir,
@@ -73,6 +74,7 @@ class OrderBook:
 
     def __init__(self, path: Path | None = None):
         self.path = path or (app_data_dir() / "engine-orders.json")
+        self.lock = threading.RLock()      # a download and a transcription may finish in the same instant
         d = read_json(self.path)
         if not isinstance(d, dict):
             keep_unreadable(self.path)
@@ -84,24 +86,26 @@ class OrderBook:
                           and (e := (o.get("user") or {}).get("email", "").lower())}
 
     def save(self):
-        write_safe(self.path, _dump({"app": APP_NAME, "kind": "engine order history", "updated": now_iso(),
-                                     "known": self.known, "orders": self.orders}))
+        with self.lock:
+            write_safe(self.path, _dump({"app": APP_NAME, "kind": "engine order history", "updated": now_iso(),
+                                         "known": self.known, "orders": self.orders}))
 
     def get(self, oid):
         return self.orders.get(oid)
 
     def by_state(self, *states):
-        return [o for o in self.orders.values() if o["state"] in states]
+        return [o for o in list(self.orders.values()) if o["state"] in states]
 
     def set(self, o: dict, state: str | None = None, **fields):
-        if state:
-            o["state"] = state
-            o.setdefault("times", {})[state] = now_iso()
-            if state != "failed":
-                o.pop("message", None)
-                o.pop("tell", None)
-        o.update(fields)
-        self.save()
+        with self.lock:
+            if state:
+                o["state"] = state
+                o.setdefault("times", {})[state] = now_iso()
+                if state != "failed":
+                    o.pop("message", None)
+                    o.pop("tell", None)
+            o.update(fields)
+            self.save()
 
     def fail(self, o: dict, message: str, tell: str = ""):
         """`message` is for the owner of this laptop, `tell` for the person waiting (sent at the next chance)."""
@@ -192,7 +196,8 @@ def sync(drive, book: OrderBook, log=print) -> list[dict]:
         except Refused as e:
             who = _who(f)
             entry = {"id": f["id"], "sidecar_id": f["id"], "user": who, "file": f.get("name", "").removesuffix(SIDECAR_SUFFIX), "history": [], "times": {}}
-            book.orders[f["id"]] = entry
+            with book.lock:
+                book.orders[f["id"]] = entry
             book.fail(entry, str(e), tell=str(e))
             log(f"Refused {f.get('name')}: {e}")
             _tell(drive, book, entry, check_id=False)
@@ -210,7 +215,8 @@ def sync(drive, book: OrderBook, log=print) -> list[dict]:
         for o in book.orders.values():
             if o["sidecar_id"] == f["id"] and o["id"] != entry["id"] and o["state"] in OPEN:
                 book.set(o, "superseded", message="The person sent a newer order for this recording.")
-        book.orders[entry["id"]] = entry
+        with book.lock:
+            book.orders[entry["id"]] = entry
         new.append(entry)
         log(f"New order: {entry['file']} from {entry['user']['name'] or entry['user']['email']}")
     book.save()

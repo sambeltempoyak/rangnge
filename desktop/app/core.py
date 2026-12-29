@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Iterable
@@ -168,7 +169,7 @@ def write_in_place(path: Path, text: str) -> None:
 def write_safe(path: Path, text: str) -> None:
     """For files that live only on this laptop: the old version stays whole until the new one is complete."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".new")
+    tmp = path.with_name(f"{path.name}.{threading.get_ident()}.new")       # two threads never share one half-written file
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
         fh.flush()

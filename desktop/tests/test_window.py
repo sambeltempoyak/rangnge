@@ -262,3 +262,24 @@ def test_a_model_that_cannot_be_downloaded_is_not_the_orders_fault(win, monkeypa
     v.sync()
     pump(lambda: not v.busy and win.running is None and v.book.get("order-1") and v.book.get("order-1")["state"] == "downloaded" and v.book.get("order-1").get("message"))
     assert TO.state(d) == "downloaded"
+
+
+def test_work_that_finishes_during_a_send_is_sent_right_after(win, monkeypatch):
+    d, v, calls = TO.FakeDrive(), win.engine_view, []
+    monkeypatch.setattr(v, "drive", lambda: d)
+    monkeypatch.setattr(gdrive, "online", lambda *a: True)
+    monkeypatch.setattr(gdrive, "metered", lambda: False)
+    first, second = ({"id": i, "file": i + ".m4a", "state": "transcribed", "user": {}} for i in "ab")
+    v.book.orders["a"] = first
+
+    def send(_d, book, _log):
+        calls.append(sorted(o["id"] for o in book.by_state("transcribed")))
+        book.orders["b"] = second                       # done while "a" is on its way; "a" itself cannot be sent
+        return 0, ["a.m4a: no"]
+    monkeypatch.setattr(orders, "send_all", send)
+    v.send_all()
+    pump(lambda: len(calls) == 2 and not v.busy)
+    for _ in range(40):
+        app.processEvents()
+        time.sleep(.005)
+    assert calls == [["a"], ["a", "b"]]                 # once more, not for ever
