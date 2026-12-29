@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 APP_NAME = "Rangnge"
-APP_VERSION = "2.0"
+APP_VERSION = "2.1"
 OLD_APP_NAME = "Transkrip"
 
 AUDIO_EXTS = {
@@ -139,10 +140,11 @@ def has_transcript(audio: Path) -> bool:
     if not tp.exists():
         return False
     try:
-        head = tp.read_text(encoding="utf-8")[:600]
+        with open(tp, encoding="utf-8") as fh:
+            head = fh.read(600)
     except Exception:
         return True
-    return "status: queued" not in head and "status: working" not in head
+    return "status: queued" not in head and "status: working" not in head and "status: downloaded" not in head
 
 
 def list_audio(folder: Path, only_new: bool = False) -> list[Path]:
@@ -163,6 +165,24 @@ def write_in_place(path: Path, text: str) -> None:
         fh.write(text)
 
 
+def write_safe(path: Path, text: str) -> None:
+    """For files that live only on this laptop: the old version stays whole until the new one is complete."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".new")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    for wait in (0.05, 0.2, 0.5, None):          # Windows: an antivirus may hold the old file for a moment
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def read_json(path: Path, default=None):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -170,8 +190,44 @@ def read_json(path: Path, default=None):
         return default
 
 
+def keep_unreadable(path: Path) -> Path | None:
+    """A settings file that cannot be read is set aside, never written over."""
+    if not path.exists() or path.stat().st_size == 0:
+        return None
+    dest = path.with_name(f"{path.stem} (unreadable {_dt.datetime.now():%Y-%m-%d %H%M%S}){path.suffix}")
+    shutil.copy2(path, dest)
+    return dest
+
+
 def write_json(path: Path, data) -> None:
     write_in_place(path, json.dumps(data, ensure_ascii=False, indent=1))
+
+
+# ---------------------------------------------------------------- checkpoints
+# Long recordings survive a stop or a crash. A checkpoint holds words people said, so it is
+# deleted together with the recording's other cached files.
+def checkpoint_dir() -> Path:
+    p = app_data_dir() / "checkpoints"
+    p.mkdir(exist_ok=True)
+    return p
+
+
+def checkpoint_file(audio: Path, opts: dict) -> Path:
+    st = audio.stat()                            # a different recording under the same name starts afresh
+    key = f"{audio}|{st.st_size}|{int(st.st_mtime)}|{opts.get('engine')}|{opts.get('model')}|{opts.get('model_dir')}|{opts.get('language')}"
+    return checkpoint_dir() / (hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+
+
+def drop_checkpoints(inside: Path | None = None, older_than_days: float | None = None) -> int:
+    n = 0
+    for f in checkpoint_dir().glob("*.json"):
+        audio = (read_json(f, {}) or {}).get("audio", "")
+        gone = inside is not None and audio and Path(inside) in Path(audio).parents
+        old = older_than_days is not None and time.time() - f.stat().st_mtime > older_than_days * 86400
+        if gone or old:
+            f.unlink(missing_ok=True)
+            n += 1
+    return n
 
 
 # ---------------------------------------------------------------- time
@@ -217,6 +273,7 @@ class Project:
             base.update(d)
             base["settings"] = {**self._blank()["settings"], **(d.get("settings") or {})}
             return base
+        keep_unreadable(self.file)
         d = self._blank()
         old = self.root / OLD_VAULT_DIR
         if old.is_dir():                         # one-time migration from Transkrip 1.x
@@ -228,6 +285,13 @@ class Project:
 
     def reload(self):
         self.data = self._load()
+
+    def _change(self, key: str, value) -> None:
+        """Change one thing on top of the newest version: the web app may have changed the others."""
+        if self.file.exists():
+            self.data = self._load()
+        self.data[key] = value
+        self.save()
 
     def save(self) -> None:
         self.data["updated"] = now_iso()
@@ -248,24 +312,23 @@ class Project:
         return self.data["settings"]
 
     def set_setting(self, key, value):
-        self.settings[key] = value
-        self.save()
+        if self.file.exists():
+            self.data = self._load()
+        self._change("settings", {**self.settings, key: value})
 
     # -- glossary ----------------------------------------------------------
     def load_glossary(self) -> list[tuple[str, str]]:
         return [(r[0], r[1]) for r in self.data.get("glossary", []) if len(r) >= 2 and r[0]]
 
     def save_glossary(self, rows: Iterable[tuple[str, str]]) -> None:
-        self.data["glossary"] = [[a.strip(), b.strip()] for a, b in rows if a.strip()]
-        self.save()
+        self._change("glossary", [[a.strip(), b.strip()] for a, b in rows if a.strip()])
 
     # -- vocabulary --------------------------------------------------------
     def load_vocab(self) -> list[str]:
         return [v for v in self.data.get("vocabulary", []) if v]
 
     def save_vocab(self, items: Iterable[str]) -> None:
-        self.data["vocabulary"] = [i.strip() for i in items if i.strip()]
-        self.save()
+        self._change("vocabulary", [i.strip() for i in items if i.strip()])
 
     # -- speakers ----------------------------------------------------------
     def profiles(self) -> list[dict]:
@@ -278,13 +341,14 @@ class Project:
         return out
 
     def save_profiles(self, profiles: list[dict]) -> None:
-        self.data["speakers"] = [p for p in profiles if p.get("name", "").strip()]
-        self.save()
+        self._change("speakers", [p for p in profiles if p.get("name", "").strip()])
 
     def load_speakers(self) -> list[str]:
         return [p["name"] for p in self.profiles()]
 
     def add_speaker(self, name: str) -> None:
+        if self.file.exists():
+            self.data = self._load()
         if name and name not in self.load_speakers():
             profs = self.profiles()
             profs.append({"name": name, "colour": SPEAKER_COLOURS[len(profs) % len(SPEAKER_COLOURS)]})
@@ -297,7 +361,7 @@ class Project:
         m = re.match(r"Speaker (\d+)$", name or "")
         if m:
             return SPEAKER_COLOURS[(int(m.group(1)) - 1) % len(SPEAKER_COLOURS)]
-        return SPEAKER_COLOURS[hash(name) % len(SPEAKER_COLOURS)]
+        return SPEAKER_COLOURS[sum(map(ord, name or "")) % len(SPEAKER_COLOURS)]
 
     # -- backups -------------------------------------------------------------
     def backup(self, file: Path) -> Path | None:
@@ -443,10 +507,19 @@ def set_line_speaker(line: str, name: str | None) -> str:
     return ts + (f"**{name}:** " if name else "") + rest.lstrip()
 
 
+def rename_speakers(markdown: str, names: dict[str, str | None]) -> tuple[str, int]:
+    """Rename speaker labels in a transcript, all at once, so two names can be swapped safely."""
+    out, n = [], 0
+    for line in markdown.split("\n"):
+        who = line_speaker(line)
+        if who in names and names[who] != who:
+            line, n = set_line_speaker(line, names[who]), n + 1
+        out.append(line)
+    return "\n".join(out), n
+
+
 def rename_speaker(markdown: str, old: str, new: str) -> tuple[str, int]:
-    """Rename one speaker label everywhere in a transcript."""
-    pat = re.compile(r"^(\s*\[\d{1,2}:\d{2}:\d{2}\]\s?)\*\*" + re.escape(old) + r":\*\*", re.MULTILINE)
-    return pat.subn(lambda m: f"{m.group(1)}**{new}:**", markdown)
+    return rename_speakers(markdown, {old: new})
 
 
 def threads_for(percent: int) -> int:
@@ -636,8 +709,12 @@ class Transcriber:
         duration = len(samples) / SR or 1.0
         out = list(resume)
         offset = out[-1]["end"] if out else 0.0
+        out = [x for x in out if x["text"]]          # an empty last entry only marks "heard to the end"
         if offset:
             self.log(f"Resuming from {fmt_ts(offset)} (the earlier part was saved).")
+        meta = {"model": model, "device": "cpu", "engine": "this computer", "language": lang, "duration": duration}
+        if out and duration - offset < 1.0:          # only the speakers were still to be found
+            return out, meta
         language = None if lang == "auto" else lang
         segments, info = self._cpu.transcribe(
             samples[int(offset * SR):],
@@ -666,8 +743,9 @@ class Transcriber:
             if on_checkpoint and time.time() - last_ck > 60:
                 on_checkpoint(out)
                 last_ck = time.time()
-        return out, {"model": model, "device": "cpu", "engine": "this computer",
-                     "language": info.language if language is None else lang, "duration": duration}
+        if on_checkpoint and out:                    # finding the speakers comes next: a stop there loses nothing
+            on_checkpoint(out + [{"start": duration, "end": duration, "text": "", "words": []}] if out[-1]["end"] < duration else out)
+        return out, {**meta, "language": info.language if language is None else lang}
 
     # -- Intel GPU / NPU: OpenVINO GenAI ----------------------------------
     def _run_openvino(self, samples, model, device, lang, vocab, on_progress, is_cancelled):
