@@ -178,6 +178,22 @@ export function happened(what = "") {
   return what;
 }
 
+// What an engine says when a recording could not be done (desktop/app/orders.py and engine_view.py; a desktop test keeps them equal).
+const REASONS = {
+  "The engine could not finish this recording. You can send it again.": "Mesin belum bisa menyelesaikan rekaman ini. Kamu bisa mengirimnya lagi.",
+  "The engine stopped before this recording was finished. Please send it again.": "Mesin berhenti sebelum rekaman ini selesai. Silakan kirim lagi.",
+  "The owner of this engine did not take this order.": "Pemilik mesin ini tidak menerima pesanan ini.",
+  "The sound in this recording could not be read. The file may be damaged, or its upload was not finished.": "Suara di rekaman ini tidak bisa dibaca. Berkasnya mungkin rusak, atau unggahannya belum selesai.",
+  "No speech was heard in this recording.": "Tidak terdengar orang berbicara di rekaman ini.",
+  "The voices in this recording could not be told apart. Your transcript was left as it was.": "Suara-suara di rekaman ini tidak bisa dibedakan. Transkripmu tidak diubah.",
+  "This recording is too long for this laptop. Please cut it into shorter parts.": "Rekaman ini terlalu panjang untuk laptop itu. Silakan potong menjadi bagian yang lebih pendek.",
+  "The order file is damaged. Please send the recording again.": "Berkas pesanannya rusak. Silakan kirim rekamannya lagi.",
+  "The engine could not open the recording. Please send the order again.": "Mesin tidak bisa membuka rekamannya. Silakan kirim pesanannya lagi.",
+  "The engine could not open the transcript. Please send the order again.": "Mesin tidak bisa membuka transkripnya. Silakan kirim pesanannya lagi.",
+  "The recording or its transcript is in the trash.": "Rekaman atau transkripnya ada di tempat sampah.",
+};
+export const reason = (msg = "") => (lang === "id" && REASONS[msg]) || msg;
+
 let lang = localStorage.getItem("rangnge.lang") || ((navigator.language || "").startsWith("id") ? "id" : "en");
 export const getLang = () => lang;
 export function setLang(l) { lang = l; try { localStorage.setItem("rangnge.lang", l); } catch {} document.documentElement.lang = l; }

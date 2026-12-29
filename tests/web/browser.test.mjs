@@ -36,8 +36,8 @@ function drive() {
   g.add("baru.m4a", "new sound", { mimeType: "audio/mp4" });
   return g;
 }
-async function open(g, { phone = false } = {}) {
-  const ctx = await browser.newContext({ locale: "en-GB", serviceWorkers: "block", acceptDownloads: true, viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+async function open(g, { phone = false, locale = "en-GB" } = {}) {
+  const ctx = await browser.newContext({ locale, serviceWorkers: "block", acceptDownloads: true, viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   page.errors = []; page.on("pageerror", (e) => page.errors.push(e.message));
@@ -107,6 +107,11 @@ it("an order can be cancelled", async () => {
   const g = drive(), p = await open(g); await order(p, "baru"); await p.locator("#detail .btn", { hasText: "Cancel" }).click(); await p.locator(".sheet .btn").last().click();
   await until(() => g.named("baru.rangnge.json").properties.rangnge_state === "cancelled", "cancelled");
   await until(() => !g.named("baru.m4a").permissions.some((x) => x.emailAddress === ENGINE), "unshared"); await p.waitForSelector("#detail .btn.star"); await done(p);
+});
+it("a failed order says why, in the reader's language", async () => {
+  const g = drive(); g.add("baru.transcript.md", "---\nstatus: queued\n---\n");
+  g.add("baru.rangnge.json", JSON.stringify({ order: { id: "x" }, status: { state: "failed", message: "No speech was heard in this recording." }, history: [] }), { properties: { rangnge_state: "failed", rangnge_empty: "1" } });
+  const p = await open(g, { locale: "id-ID" }); await rec(p, "baru").click(); await p.waitForSelector("#detail:has-text('Tidak terdengar orang berbicara')"); await done(p);
 });
 it("when sharing is refused, no order is left hanging", async () => {
   const g = drive(), p = await open(g); g.fault.noShare = true; await order(p, "baru"); await p.waitForSelector(".toast:has-text('shar')");

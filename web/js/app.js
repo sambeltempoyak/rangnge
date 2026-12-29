@@ -1,5 +1,5 @@
 // Rangnge web app. Vanilla ES modules, no build step, no server: the person's Google Drive is the database.
-import { t, getLang, setLang, happened } from "./i18n.js";
+import { t, getLang, setLang, happened, reason } from "./i18n.js";
 import { h, icon, arcs, toast, sheet, confirmSheet, askText, menu, fmtTs, download } from "./ui.js";
 import * as TX from "./transcript.js";
 import * as OWN from "./byok.js";
@@ -430,7 +430,7 @@ function renderDetail() {
   } else if (S.opening) {
     parts.push(h("div", { class: "card empty" }, arcs(56), t("opening_one")));
   } else {
-    if (st === "failed") parts.push(h("div", { class: "card stack" }, h("h3", {}, t("failed_title")), h("p", { class: "muted small" }, r.side?.status?.message || t("failed_sub")), d ? null : actionButtons()));
+    if (st === "failed") parts.push(h("div", { class: "card stack" }, h("h3", {}, t("failed_title")), h("p", { class: "muted small" }, reason(r.side?.status?.message) || t("failed_sub")), d ? null : actionButtons()));
     if (!d && st !== "failed") parts.push(h("div", { class: "card empty stack" }, arcs(70), h("h3", {}, t("no_transcript")), h("p", { class: "muted" }, t("no_transcript_sub")), actionButtons()));
     if (d) parts.push(voicesBanner(), toolbar(), transcriptEl());
   }

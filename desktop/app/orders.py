@@ -370,7 +370,7 @@ def _tell(drive, book, o, check_id=True):
             return book.set(o, None, tell="")
         if isinstance(sc, dict):
             sc["status"] = {"state": "failed", "message": o["tell"], "engine": ENGINE_NAME, "updated": now_iso()}
-            sc["history"] = [*(sc.get("history") or []), _event("could not be transcribed", note=o["tell"])]
+            sc["history"] = [*(sc.get("history") or []), _event("the engine could not finish", note=o["tell"])]
             drive.update_text(o["sidecar_id"], _dump(sc), "application/json")
         drive.set_properties(o["sidecar_id"], {"rangnge_state": "failed"})
         book.set(o, None, tell="", told=now_iso())

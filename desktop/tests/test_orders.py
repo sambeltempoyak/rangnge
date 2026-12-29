@@ -269,3 +269,14 @@ def test_old_recordings_of_failed_orders_do_not_stay():
     assert orders.auto_clear(b) == 0 and audio.exists()
     o["times"]["failed"] = (dt.datetime.now().astimezone() - dt.timedelta(days=8)).isoformat()
     assert orders.auto_clear(b) == 1 and not audio.exists() and o["state"] == "failed"
+
+
+def test_the_web_app_can_say_every_reason_in_indonesian():
+    import re
+    app = Path(__file__).resolve().parents[1] / "app"
+    web = (app.parents[1] / "web/js/i18n.js").read_text(encoding="utf-8")
+    code = (app / "orders.py").read_text(encoding="utf-8")
+    view = (app / "engine_view.py").read_text(encoding="utf-8")
+    tell = re.search(r"TELL = \{(.*?)\}", view, re.S).group(1)
+    said = re.findall(r': "([^"]+)"', tell) + re.findall(r'tell="([^"]+)"', code) + re.findall(r'"(The engine (?:stopped|could not finish)[^"]+)"', code + view)
+    assert len(said) >= 8 and [s for s in said if s not in web] == []
