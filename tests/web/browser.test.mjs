@@ -94,6 +94,7 @@ const order = async (p, name) => { await rec(p, name).click(); await p.locator("
 it("an order: shared first, then flagged; the engine's access ends when the work is back", async () => {
   const g = drive(), p = await open(g); await order(p, "baru");
   await until(() => g.named("baru.rangnge.json")?.properties.rangnge_state === "queued", "flagged");
+  await p.locator(".list-pane .btn", { hasText: "Check now" }).waitFor();          // the page has heard that it is sent
   const sc = g.named("baru.rangnge.json"), tx = g.named("baru.transcript.md"), au = g.named("baru.m4a"), has = (f) => f.permissions.some((x) => x.emailAddress === ENGINE);
   assert.ok(has(sc) && has(tx) && has(au)); assert.ok(!has(g.files.get("F")), "never the folder"); assert.ok(!has(g.named("satu.transcript.md")));
   const lastShare = g.log.findLastIndex((x) => x.startsWith("POST") && x.includes("permissions")), flag = g.log.findLastIndex((x) => x === `PATCH /drive/v3/files/${sc.id}`); assert.ok(flag > lastShare);
