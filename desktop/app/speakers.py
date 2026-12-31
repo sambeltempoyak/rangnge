@@ -19,7 +19,7 @@ from typing import Callable
 
 import numpy as np
 
-from core import (SR, VOICES_FILE, Cancelled, models_dir, now_iso, read_json, with_retries,
+from core import (SR, VOICES_FILE, Cancelled, keep_unreadable, models_dir, now_iso, read_json, with_retries,
                   write_json)
 
 REL = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
@@ -37,11 +37,12 @@ def speaker_models_dir() -> Path:
 def _download(url: str, dest: Path):
     tmp = dest.with_suffix(dest.suffix + ".part")
     with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as fh:
-        while True:
-            b = r.read(1 << 16)
-            if not b:
-                break
+        want, got = int(r.headers.get("Content-Length") or 0), 0
+        while b := r.read(1 << 16):
             fh.write(b)
+            got += len(b)
+    if want and got != want:                       # a cut connection can look like the end of the file
+        raise OSError(f"only {got} of {want} bytes arrived")
     tmp.replace(dest)
 
 
@@ -54,7 +55,7 @@ def fetch_models(log: Callable[[str], None], is_cancelled) -> tuple[str, str]:
         with_retries(lambda: _download(SEG_URL, arc), "the speaker-turn model (1.5 MB, first time only)",
                      log, is_cancelled)
         with tarfile.open(arc) as t:
-            t.extractall(d)
+            t.extractall(d, filter="data")
         arc.unlink(missing_ok=True)
     if not emb.exists():
         with_retries(lambda: _download(EMB_URL, emb), "the voice model (28 MB, first time only)",
@@ -138,19 +139,50 @@ def _speaker_at(turns, t: float) -> int | None:
     return best if gap < 1.5 else None
 
 
-def label_lines(segments: list[dict], turns: list[tuple[float, float, int]]):
+_STOPS = (".", "?", "!", "…")
+
+
+def _runs(words, turns):
+    """[(voice, [word, …]), …]: stretches of words by one voice, in order."""
+    ks = [_speaker_at(turns, (w[0] + w[1]) / 2) for w in words]
+    for i in range(1, len(ks)):
+        ks[i] = ks[i - 1] if ks[i] is None else ks[i]          # a short gap: stay with the voice we had
+    first = next((k for k in ks if k is not None), None)
+    ks = [first if k is None else k for k in ks]
+    n = len(words)
+    for i in range(1, n - 1):                                  # a flicker inside someone's sentence is not a new voice
+        if ks[i - 1] == ks[i + 1] != ks[i] and words[i][1] - words[i][0] < 0.3 and not words[i - 1][2].rstrip().endswith(_STOPS):
+            ks[i] = ks[i - 1]
+    ends = [w[2].rstrip().endswith(_STOPS) for w in words]
+    for i in range(1, n):                                      # turns change at the end of a sentence, not one word off
+        if ks[i] == ks[i - 1] or ends[i - 1]:
+            continue
+        if ends[i] and i + 1 < n and ks[i + 1] == ks[i] and words[i][0] - words[i - 1][1] < 0.3:
+            ks[i] = ks[i - 1]                                  # "…kelas | tiga. Benangnya" -> "…kelas tiga. | Benangnya"
+        elif i > 1 and ends[i - 2] and ks[i - 2] == ks[i - 1] and words[i][0] - words[i - 1][1] < 0.3:
+            ks[i - 1] = ks[i]                                  # "…tiga. Benangnya | dulu" -> "…tiga. | Benangnya dulu"
+    out = []
+    for w, k in zip(words, ks):
+        if out and out[-1][0] == k:
+            out[-1][1].append(w)
+        else:
+            out.append((k, [w]))
+    return out
+
+
+def label_lines(segments: list[dict], turns: list[tuple[float, float, int]], known: dict[int, int] | None = None):
     """Give every transcript line a speaker; split a Whisper segment where the voice changes.
 
     Returns (lines, order) where lines = [(start, "Speaker N" or None, text)] and order maps
     the detector's speaker index to N (numbered by first appearance).
     """
-    order: dict[int, int] = {}
+    order: dict[int, int] = dict(known or {})
 
     def name(k):
         if k is None:
             return None
         if k not in order:
-            order[k] = len(order) + 1
+            order[k] = max(order.values(), default=0) + 1
         return f"Speaker {order[k]}"
 
     lines = []
@@ -160,19 +192,10 @@ def label_lines(segments: list[dict], turns: list[tuple[float, float, int]]):
             mid = (seg["start"] + seg["end"]) / 2
             lines.append((seg["start"], name(_speaker_at(turns, mid)) if turns else None, seg["text"]))
             continue
-        cur_k, cur_start, buf = "unset", None, []
-        for ws, we, w, *_ in words:
-            k = _speaker_at(turns, (ws + we) / 2)
-            if k is None and cur_k != "unset":
-                k = cur_k                                   # short gap: stay with the voice we had
-            if cur_k == "unset":
-                cur_k, cur_start = k, ws
-            elif k != cur_k and buf and len("".join(buf).split()) >= 2:
-                lines.append((cur_start, name(cur_k), "".join(buf).strip()))
-                cur_k, cur_start, buf = k, ws, []
-            buf.append(w)
-        if buf:
-            lines.append((cur_start, name(cur_k), "".join(buf).strip()))
+        for k, part in _runs(words, turns):
+            text = "".join(w[2] for w in part).strip()
+            if text:
+                lines.append((part[0][0], name(k), text))
     # merge consecutive lines from the same person that start within the same second
     merged = []
     for s, spk, t in lines:
@@ -181,6 +204,23 @@ def label_lines(segments: list[dict], turns: list[tuple[float, float, int]]):
         else:
             merged.append((s, spk, t))
     return merged, order
+
+
+def relabel_markdown(md: str, result: dict) -> str:
+    """The voices of a finished result, put on a transcript whose words must stay as they are."""
+    import transcript
+    order: dict[int, int] = {}
+    voices = result.get("voices") or {}
+
+    def name(k):
+        lab = f"Speaker {order.setdefault(k, max(order.values(), default=0) + 1)}"
+        return (voices.get(lab) or {}).get("confirmed") or lab
+    d = transcript.parse(md)
+    seen = result.get("order")
+    if seen:                                                   # the numbers the voices were given in the result
+        order.update({int(k): v for k, v in seen.items()})
+    transcript.relabel(d, result.get("segments"), [tuple(t) for t in result.get("turns") or []], _speaker_at, name)
+    return transcript.serialize(d)
 
 
 def voices_summary(finder: SpeakerFinder | None, samples, turns, order, with_prints: bool) -> dict:
@@ -202,7 +242,10 @@ class VoiceLibrary:
 
     def __init__(self, root: Path):
         self.file = Path(root) / VOICES_FILE
-        d = read_json(self.file, {}) or {}
+        d = read_json(self.file)
+        if not isinstance(d, dict):
+            keep_unreadable(self.file)
+            d = {}
         self.people: dict[str, dict] = d.get("people", {})
 
     def save(self):

@@ -64,3 +64,62 @@ def test_voice_library_suggests_one_person_per_voice(tmp_path):
     suggest(voices, VoiceLibrary(tmp_path))
     assert voices["Speaker 1"]["suggestion"][0] == "Ejak"
     assert voices["Speaker 2"]["suggestion"][0] == "Berta"
+
+
+def test_names_can_be_swapped():
+    md, n = core.rename_speakers("[00:00:01] **A:** satu\n[00:00:02] **B:** dua\n**A:** tetap", {"A": "B", "B": "A"})
+    assert n == 2 and md == "[00:00:01] **B:** satu\n[00:00:02] **A:** dua\n**A:** tetap"
+
+
+def test_a_one_word_answer_keeps_its_own_voice():
+    s = {"start": 0, "end": 5, "text": "", "words": [[0, .5, " Sudah", .9], [.5, 1, " lama?", .9], [1.5, 2, " Ya.", .9], [2.6, 3, " Sejak", .9], [3, 3.4, " kapan?", .9]]}
+    lines, _ = label_lines([s], [(0, 1.1, 0), (1.4, 2.1, 1), (2.5, 3.5, 0)])
+    assert [(a, b) for _, a, b in lines] == [("Speaker 1", "Sudah lama?"), ("Speaker 2", "Ya."), ("Speaker 1", "Sejak kapan?")]
+
+
+def test_a_voice_change_one_word_off_moves_to_the_end_of_the_sentence():
+    w = [[0, .4, " kelas", .9], [.4, .8, " tiga.", .9], [.9, 1.3, " Benangnya", .9], [1.3, 1.6, " dulu", .9]]
+    s = {"start": 0, "end": 2, "text": "", "words": w}
+    assert [t for *_, t in label_lines([s], [(0, .4, 0), (.41, 2, 1)])[0]] == ["kelas tiga.", "Benangnya dulu"]
+    assert [t for *_, t in label_lines([s], [(0, 1.28, 0), (1.31, 2, 1)])[0]] == ["kelas tiga.", "Benangnya dulu"]
+
+
+def test_unreadable_settings_are_set_aside(tmp_path):
+    f = tmp_path / core.PROJECT_FILE
+    f.write_text('{"glossary": [["uma", ', encoding="utf-8")
+    core.Project(tmp_path).save_vocab(["marapu"])
+    kept = list(tmp_path.glob("rangnge-project (unreadable *"))
+    assert kept and "uma" in kept[0].read_text(encoding="utf-8")
+
+
+def test_settings_changed_elsewhere_survive(tmp_path):
+    mine, other = core.Project(tmp_path), core.Project(tmp_path)
+    mine.save()
+    other.save_glossary([("uma", "rumah")])
+    mine.set_setting("voice_library", True)
+    mine.add_speaker("Ibu")
+    p = core.Project(tmp_path)
+    assert p.load_glossary() == [("uma", "rumah")] and p.load_speakers() == ["Ibu"] and p.settings["voice_library"]
+
+
+def test_checkpoints_leave_with_the_recording(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "app"))
+    d = tmp_path / "x"
+    d.mkdir()
+    a, b = d / "a.m4a", tmp_path / "b.m4a"
+    a.write_bytes(b"1")
+    b.write_bytes(b"1")
+    for f in (a, b):
+        core.write_safe(core.checkpoint_file(f, {}), json.dumps({"audio": str(f), "segments": []}))
+    old = core.checkpoint_file(a, {})
+    a.write_bytes(b"longer")
+    assert core.checkpoint_file(a, {}) != old, "another recording under the same name starts afresh"
+    assert core.drop_checkpoints(d) == 1 and core.checkpoint_file(b, {}).exists()
+
+
+def test_a_model_without_its_word_list_is_not_complete(tmp_path):
+    for f in ("model.bin", "config.json", "tokenizer.json"):
+        (tmp_path / f).write_text("x")
+    assert core.valid_model_dir(tmp_path) is None
+    (tmp_path / "vocabulary.txt").write_text("x")
+    assert core.valid_model_dir(tmp_path) == tmp_path and "vocabulary.*" in core.MODEL_FILES

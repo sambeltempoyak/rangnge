@@ -1,4 +1,4 @@
-RANGNGE 2.0 - first set-up
+RANGNGE 2.1 - first set-up
 (rangnge = "to hear" in Laboya, West Sumba)
 =====================================================================
 
@@ -60,10 +60,15 @@ D. DAILY USE OF THE ENGINE
   the background otherwise.
 - Orders appear on the left, by person. They are downloaded into
   %LOCALAPPDATA%\Rangnge\Engine cache, transcribed, and sent back.
+- The first order of a new person waits for your yes ("Accept"). Accept
+  only people you know. You are asked again if an order names files
+  that belong to somebody else.
+- If a recording cannot be transcribed, the person is told why.
 - On a phone hotspot Rangnge asks before downloading, and waits for
   "Send back" before uploading. Use Wi-Fi when you can.
 - Cached recordings are deleted one hour after sending
-  (or now, with "Clear cache"). Only the history stays.
+  (or now, with "Clear cache"), those of a failed order after a week.
+  Only the history stays.
 
 E. REMOVE
 ---------------------------------------------------------------------

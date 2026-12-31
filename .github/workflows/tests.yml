@@ -1,0 +1,43 @@
+name: Tests
+
+# Every pull request: the web app in a real browser on a pretend Google Drive, the desktop window off screen
+# with pretend ears, and one run with the real speech model on two computer voices speaking Indonesian.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright@1.66.1 && npx playwright install --with-deps chromium
+      - run: node --test tests/web/unit.test.mjs tests/web/browser.test.mjs
+
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: desktop/requirements.txt
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libportaudio2 espeak-ng
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests
+      - name: Real ears
+        run: python tests/real_ears.py

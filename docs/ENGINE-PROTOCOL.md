@@ -20,28 +20,57 @@ Project folder/
    `X.rangnge.json` with an `order`, sets Drive file properties `rangnge_engine=<engine account>` and
    `rangnge_state=queued` on it, and shares **only these files** with the engine account: the audio and
    the project file (reader), the transcript and the order file (writer), the voice library if switched on.
+   Sharing comes first; the properties are the last step, so an order that is flagged can always be opened.
 2. **Engine** (Rangnge desktop, only when the owner presses *Sync orders*) searches Drive for
-   `rangnge_engine = me and rangnge_state = queued`, downloads each order into
+   `rangnge_engine = me and rangnge_state = queued`, checks each order (see *What the engine believes*), downloads each order into
    `%LOCALAPPDATA%\Rangnge\Engine cache\<user>\<recording> (<id>)\`, writes
    `status: downloaded` + a history line, and sets `rangnge_state=downloaded`.
 3. **Engine** transcribes and finds speakers offline.
 4. **Engine** sends back (button, or automatically right after transcribing when online and not on a
    metered connection): rewrites the transcript and the order file *in place* (`status: done`, `result`,
-   history), sets `rangnge_state=done`. It never creates files, so it uses no storage of its own.
-   If the person re-sent meanwhile (a new `order.id`), the old result is not sent.
+   history), and as the very last step sets `rangnge_state=done`. It never creates files, so it uses no storage of its own.
+   If the person re-sent meanwhile (a new `order.id`) or cancelled, the old result is not sent.
+   When a recording cannot be transcribed: `status: { "state": "failed", "message": "…in plain words…" }`
+   and `rangnge_state=failed`, at the next moment the engine is online.
 5. **Engine** deletes the cache folder one hour after sending (or at once with *Clear cache*).
    `engine-orders.json` keeps only the history (who, which file, size, length, times, flags).
+6. **Web app** sees `done` when the page is opened again or *Check now* is pressed (never in the
+   background), and ends the engine account's access to the files of that order.
+
+## Drive properties on X.rangnge.json
+| Property | Written by | Values |
+|---|---|---|
+| `rangnge_engine` | web app | the engine's Google account |
+| `rangnge_state` | both | `queued` → `downloaded` → `done` or `failed`; `cancelled` by the person |
+| `rangnge_empty` | both | `1` while the transcript is only a placeholder, `0` once it holds words |
+
+The web app shows the state of every recording from these properties alone, so opening a folder takes one
+request, however many recordings it has.
+
+## What the engine believes (since 2.1)
+An order is a file somebody wrote, and the engine account can open far more than that person can. So:
+- The sender is the Google account that **owns** the order file, not the name written inside it.
+- The first order from an account waits for the owner's *Accept*.
+- The recording, transcript, project file and voice library must belong to the same account (or the same
+  shared drive). If not, the owner is asked, every time.
+- The engine only ever writes to a file named `….transcript.md` and to the order file itself, and only
+  reads files that are sound. Anything else is refused, and no answer can change that.
+
+## Mode `speakers`
+The words stay exactly as they are, hand corrections included; only the names of the voices are set. The
+engine applies them to the newest text at the moment of sending. `result.order` maps the detector's voice
+numbers to *Speaker N*.
 
 ## X.rangnge.json (version 2)
 ```json
 {
   "app": "Rangnge", "version": 2, "source": "wawancara.m4a",
-  "order": { "id": "uuid", "engine": "rangnge.engine@gmail.com", "mode": "full",
+  "order": { "id": "uuid", "engine": "rezaarlianda@sokola.org", "mode": "full",
              "by": { "name": "Berta", "email": "berta@…" }, "language": "id", "speakers": "auto",
              "description": "FGD in Hodana about land", "recorded": "2026-11-20", "folder": "Rangnge",
              "audio": { "id": "…", "name": "wawancara.m4a", "size": 48211000, "mimeType": "audio/mp4" },
              "transcript_id": "…", "project_id": "…", "voices_id": null, "created": "…" },
-  "status":  { "state": "queued | downloaded | done | failed", "engine": "PARADISAEA", "updated": "…" },
+  "status":  { "state": "queued | downloaded | done | failed | cancelled", "message": "only when failed, "engine": "PARADISAEA", "updated": "…" },
   "history": [ { "at": "…", "what": "uploaded", "by": "berta@…" },
                { "at": "…", "what": "ordered from laptop Ejak", "by": "berta@…" },
                { "at": "…", "what": "downloaded to the engine", "by": "Rangnge engine (PARADISAEA)" },

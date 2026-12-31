@@ -35,7 +35,11 @@ const sidecar = {
   app: "Rangnge", version: 1, source: "wawancara-penenun.m4a",
   result: {
     meta: { model: "large-v3-turbo", engine: "this computer", language: "id", duration: 130 },
-    segments: [{ start: 25, end: 33, text: "", avg_logprob: -1.3, words: [] }, { start: 46, end: 52, text: "", avg_logprob: -1.2, words: [] }],
+    segments: sample.split("\n").filter((l) => l.startsWith("[")).map((l) => {          // invented word times, evenly spread
+      const [, m, sec, text] = /^\[00:(\d\d):(\d\d)\] \*\*[^*]+\*\* (.*)$/.exec(l), start = +m * 60 + +sec, unsure = start === 25 || start === 46;
+      const ws = text.replace("mengkudu", "menkudu").replace("Motif", "Motip").replace("motif ini", "motip ini").split(" ");
+      return { start, end: start + ws.length * 0.45, text: ws.join(" "), avg_logprob: unsure ? -1.3 : -0.3, no_speech_prob: 0.01, words: ws.map((w, i) => [start + i * 0.45, start + i * 0.45 + 0.4, " " + w, unsure ? 0.4 : 0.9]) };
+    }),
     voices: {
       "Speaker 1": { seconds: 22, sample: [2, 7] },
       "Speaker 2": { seconds: 51, sample: [17, 25], suggestion: ["Ibu Rambu", 0.81, "strong"] },
@@ -54,7 +58,7 @@ const project = {
 let n = 0;
 const id = () => "demo" + (++n);
 function file(name, mimeType, content, extra = {}) {
-  return { id: id(), name, mimeType, size: content ? String(content.length) : "48211000", modifiedTime: new Date().toISOString(), content, ...extra };
+  return { id: id(), name, mimeType, size: content ? String(content.length) : "48211000", createdTime: new Date().toISOString(), modifiedTime: new Date().toISOString(), properties: {}, content, ...extra };
 }
 
 export class DemoBackend {
@@ -68,9 +72,11 @@ export class DemoBackend {
       file("wawancara-penenun.transcript.md", "text/markdown", sample),
       file("wawancara-penenun.rangnge.json", "application/json", JSON.stringify(sidecar)),
       file("diskusi-kelompok-desa.mp3", "audio/mpeg", null),
-      file("diskusi-kelompok-desa.rangnge.json", "application/json", JSON.stringify({ request: { engine: "laptop", by: "tamu@contoh.id" },
-        status: { state: "working", progress: 0.42, engine: "PARADISAEA", updated: new Date(t0).toISOString() } })),
-      file("diskusi-kelompok-desa.transcript.md", "text/markdown", "---\nstatus: working\n---\n"),
+      file("diskusi-kelompok-desa.rangnge.json", "application/json", JSON.stringify({ app: "Rangnge", version: 2,
+        history: [{ at: new Date(t0).toISOString(), what: "ordered from laptop Ejak", by: "tamu@contoh.id" }, { at: new Date(t0 + 20000).toISOString(), what: "downloaded to the engine", by: "Rangnge engine (PARADISAEA)" }],
+        order: { description: "Diskusi kelompok, enam orang (contoh)", by: { name: "Tamu", email: "tamu@contoh.id" } }, status: { state: "downloaded", engine: "PARADISAEA", updated: new Date(t0).toISOString() } }),
+        { properties: { rangnge_state: "downloaded", rangnge_empty: "1" } }),
+      file("diskusi-kelompok-desa.transcript.md", "text/markdown", "---\nstatus: queued\n---\n"),
       file("catatan-suara-pasar.m4a", "audio/mp4", null),
       file("rangnge-project.json", "application/json", JSON.stringify(project)),
     ];
@@ -85,12 +91,13 @@ export class DemoBackend {
   async readBlob() { return null; }
   async createText(_folder, name, text, mime) { const f = file(name, mime, text); this.files.push(f); return f; }
   async updateText(fid, text) { const f = this.files.find((x) => x.id === fid); f.content = text; f.modifiedTime = new Date().toISOString(); return f; }
-  async upload(_folder, f, onProgress) {
+  async upload(_folder, f, onProgress, { name = f.name } = {}) {
     for (let p = 0; p <= 1; p += 0.25) { onProgress && onProgress(p); await new Promise((r) => setTimeout(r, 160)); }
-    const x = file(f.name, f.type || "audio/mpeg", null); this.files.push(x); return x;
+    const x = file(name, f.type || "audio/mpeg", null); this.files.push(x); return x;
   }
   async share() { return { id: "perm" }; }
-  async setProperties() { return {}; }
-  async sharedWith() { return []; }
+  async setProperties(fid, props) { const f = this.files.find((x) => x.id === fid); f.properties = { ...f.properties, ...props }; return {}; }
+  async unshare() {}
+  async renew() {}
   async picker() { return []; }
 }

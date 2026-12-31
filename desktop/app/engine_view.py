@@ -15,9 +15,10 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 import gdrive
 import orders
-from core import fmt_ts, transcript_path
+from core import fmt_ts
 
 FLAG = {  # dot colour per state (Sokola palette; no red)
+    "asks": "#DB8806",
     "listed": "#9A9080", "downloaded": "#DFB044", "transcribing": "#DB8806", "transcribed": "#DB8806",
     "sent": "#465A0C", "cleared": "#B9B19A", "failed": "#785E44", "superseded": "#B9B19A",
 }
@@ -51,6 +52,7 @@ class EngineView(QWidget):
         super().__init__()
         self.win = win                     # MainWindow: queue, worker, settings, log
         self.book = orders.OrderBook()
+        self.book.recover()                # nothing is being transcribed yet, whatever a crash left behind
         self.bg = _Bg()
         self.bg.done.connect(lambda cb, r: cb and cb(r))
         self.bg.failed.connect(self._on_bg_failed)
@@ -222,7 +224,7 @@ class EngineView(QWidget):
         dlg = QDialog(self)
         dlg.setWindowTitle("Connect Google account")
         f = QFormLayout(dlg)
-        f.addRow(QLabel("Use the engine's own Google account (recommended: a separate free Gmail).\n"
+        f.addRow(QLabel("Use the Google account people will send their orders to.\n"
                         "Paste the Desktop client from Google Cloud (docs/GOOGLE-SETUP.md, step 8)."))
         cid = QLineEdit(s.value("engine_client_id", ""))
         sec = QLineEdit(s.value("engine_client_secret", ""))
@@ -250,10 +252,14 @@ class EngineView(QWidget):
 
         def listed(new):
             self._set_busy(False)
-            waiting = self.book.by_state("listed")
+            waiting, asks = self.book.by_state("listed"), self.book.by_state("asks")
             self.refresh()
+            if asks:
+                self.current_id = asks[0]["id"]
+                self.refresh()
             if not waiting:
-                self.sub.setText(f"Checked at {datetime.now():%H:%M}. No new orders.")
+                self.sub.setText(f"{len(asks)} order(s) are waiting for your yes: choose one on the left." if asks
+                                 else f"Checked at {datetime.now():%H:%M}. No new orders.")
                 return
             total = sum(o.get("size", 0) for o in waiting)
             m = gdrive.metered()
@@ -266,25 +272,42 @@ class EngineView(QWidget):
                 return
             self.download_next(d)
 
-        self.run_bg(lambda: orders.sync(d, self.book, lambda m: None), listed, "Looking for new orders…")
+        self.run_bg(lambda: orders.sync(d, self.book, self.say), listed, "Looking for new orders…")
 
-    def download_next(self, d):
-        waiting = self.book.by_state("listed")
+    def download_next(self, d, tried=()):
+        waiting = [o for o in self.book.by_state("listed") if o["id"] not in tried]
         if not waiting:
             self._set_busy(False)
             self.refresh()
+            left = len(self.book.by_state("listed"))
+            if left:
+                self.sub.setText(f"{left} recording(s) could not be downloaded; see their notes. Press Sync to try again.")
+            if not (self.win.queue or self.win.running):       # a transcript that was ready before the last download ended
+                self.offer_send(auto=True)
             return
         o = waiting[0]
 
         def prog(f):
             self.bg.progress.emit(f, f"Downloading {o['file']} — {f * 100:.0f}%")
 
-        def got(audio):
-            self.log(f"Downloaded {o['file']} from {o['user'].get('name') or o['user'].get('email')}.")
-            self.queue_transcription(o, audio)
-            self.download_next(d)
+        def go():                             # one order that does not work never holds up the others
+            try:
+                return orders.download(d, self.book, o, prog, log=self.say)
+            except (gdrive.Offline, gdrive.NotConnected):
+                raise
+            except Exception as e:  # noqa: BLE001
+                self.book.set(o, None, message=f"Could not be downloaded: {e}")
+                return e
 
-        self.run_bg(lambda: orders.download(d, self.book, o, prog, log=self.log), got, f"Downloading {o['file']}…")
+        def got(audio):
+            if isinstance(audio, Path):
+                self.log(f"Downloaded {o['file']} from {o['user'].get('name') or o['user'].get('email')}.")
+                self.queue_transcription(o, audio)
+            else:
+                self.log(f"{o['file']}: {o.get('message') or audio}")
+            self.download_next(d, (*tried, o["id"]))
+
+        self.run_bg(go, got, f"Downloading {o['file']}…")
 
     def queue_transcription(self, o, audio: Path):
         extra = {"from_order": o["id"], "vault": str(audio.parent), "language": o.get("language") or "id",
@@ -318,26 +341,37 @@ class EngineView(QWidget):
         if oid == self.current_id and line:
             self.preview.appendPlainText(line)
 
+    TELL = {"unreadable": "The sound in this recording could not be read. The file may be damaged, or its upload was not finished.",
+            "silent": "No speech was heard in this recording.",
+            "speakers": "The voices in this recording could not be told apart. Your transcript was left as it was.",
+            "memory": "This recording is too long for this laptop. Please cut it into shorter parts."}
+
     def job_done(self, oid, ok, msg=""):
         o = self.book.get(oid)
         if not o:
             return
-        if not ok:
-            self.book.set(o, "failed" if msg != "cancelled" else "downloaded",
-                          message="Stopped; press Transcribe to continue." if msg == "cancelled" else msg)
+        if o["state"] != "transcribing":      # cleared or replaced while it was running
             self.refresh()
             return
-        orders.mark_transcribed(self.book, o)
+        kind, _, text = msg.partition("|")
+        if ok:
+            orders.mark_transcribed(self.book, o)
+        elif kind == "cancelled":
+            self.book.set(o, "downloaded", message="Stopped; press Transcribe to continue.")
+        elif kind == "network":               # nothing wrong with the order: this laptop has no speech model yet
+            self.book.set(o, "downloaded", message="The speech model could not be downloaded. Check the internet, then press Transcribe now.")
+        else:
+            self.book.fail(o, text or msg, self.TELL.get(kind, ""))
         if not self.busy:
             self.pbar.hide()
         self.refresh()
-        if self.win.queue:            # more work waiting: send everything at the end
+        if self.win.queue or kind in ("cancelled", "network"):            # more work waiting: send everything at the end
             return
         self.offer_send(auto=True)
 
     def offer_send(self, auto=False):
         ready = self.book.by_state("transcribed")
-        if not ready:
+        if self.busy or not (ready or self.untold()):
             return
         if not gdrive.online():
             self.sub.setText(f"{len(ready)} transcript(s) ready. You are offline: connect to Wi-Fi and press “Send back”.")
@@ -348,25 +382,55 @@ class EngineView(QWidget):
             return
         self.send_all()
 
+    def untold(self):
+        return [o for o in self.book.by_state("failed") if o.get("tell")]
+
+    def say(self, msg):
+        """Log from any thread."""
+        self.bg.done.emit(self.log, msg)
+
+    def accept(self, o):
+        orders.accept(self.book, o)
+        self.refresh()
+        d = self.drive()
+        if d and not self.busy:
+            self.download_next(d)
+
+    def decline(self, o):
+        orders.decline(self.book, o)
+        self.refresh()
+        if self.drive() and gdrive.online():
+            self.send_all()
+
+    def fetch_again(self, o):
+        self.book.set(o, "listed")
+        d = self.drive()
+        if d and not self.busy:
+            self.download_next(d)
+        self.refresh()
+
     def send_all(self):
         d = self.drive()
         if not d:
             return self.connect_google()
-        ready = self.book.by_state("transcribed")
-        if not ready:
+        if not (self.book.by_state("transcribed") or self.untold()):
             self.sub.setText("Nothing waiting to be sent.")
             return
+        tried = {o["id"] for o in (*self.book.by_state("transcribed"), *self.untold())}
 
-        def go():
-            sent = 0
-            for o in ready:
-                if orders.send_back(d, self.book, o, log=lambda m: None):
-                    sent += 1
-            return sent
+        def sent(res):
+            n, trouble = res
+            self._set_busy(False)
+            self.refresh()
+            for t in trouble:
+                self.log(t)
+            self.sub.setText(f"Sent {n} transcript(s) back. Cached files are deleted an hour after sending (or now, with Clear cache)."
+                             + (f" {len(trouble)} could not be sent; they stay here, press Send back to try again." if trouble else ""))
+            later = {o["id"] for o in (*self.book.by_state("transcribed"), *self.untold())} - tried
+            if later and not (self.win.queue or self.win.running):         # finished while the others were being sent
+                self.offer_send(auto=True)
 
-        self.run_bg(go, lambda n: (self._set_busy(False), self.refresh(),
-                                   self.sub.setText(f"Sent {n} transcript(s) back. Cached files are deleted an hour "
-                                                    "after sending (or now, with Clear cache).")),
+        self.run_bg(lambda: orders.send_all(d, self.book, self.say), sent,
                     "Sending transcripts back…")
 
     # ------------------------------------------------------------------ cache
@@ -396,7 +460,8 @@ class EngineView(QWidget):
         for o in with_files:
             orders.clear(self.book, o)
             if o["state"] in ("listed", "downloaded", "transcribing", "transcribed"):
-                self.book.set(o, "failed", message="Cache cleared before sending; ask the person to send it again.")
+                self.book.fail(o, "Cache cleared before sending. Press “Fetch again” to start over.",
+                               "The engine stopped before this recording was finished. Please send it again.")
         self.refresh()
         self.sub.setText("Cache cleared. Only the order history is left on this laptop.")
 
@@ -404,7 +469,11 @@ class EngineView(QWidget):
         if o["state"] == "transcribed" and QMessageBox.question(
                 self, "Delete files", "This transcript has not been sent back yet. Delete it anyway?") != QMessageBox.Yes:
             return
-        orders.clear(self.book, o)
+        if not orders.clear(self.book, o):
+            self.sub.setText("Those files are still in use. They will be deleted a little later.")
+        elif o["state"] in ("downloaded", "transcribed"):
+            self.book.fail(o, "Deleted before sending. Press “Fetch again” to start over.",
+                           "The engine stopped before this recording was finished. Please send it again.")
         self.refresh()
 
     # ------------------------------------------------------------------ explorer
@@ -479,6 +548,11 @@ class EngineView(QWidget):
         self.title.setText(Path(o["file"]).stem)
         cache = Path(o["cache"]) if o.get("cache") else None
         has_files = bool(cache and cache.exists())
+        if o["state"] == "asks":
+            self._action("Accept", lambda: self.accept(o), primary=True)
+            self._action("Not this one", lambda: self.decline(o))
+        if o["state"] == "failed" and not has_files and o.get("audio_id") and not self.busy:
+            self._action("Fetch again", lambda: self.fetch_again(o), primary=True)
         if o["state"] in ("downloaded", "failed") and has_files and not self.win.running:
             self._action("Transcribe now", lambda: self.queue_transcription(o, orders.local_audio(o)), primary=True)
         if o["state"] == "transcribed":
@@ -489,6 +563,12 @@ class EngineView(QWidget):
         md = orders.local_audio(o).with_name(orders.local_audio(o).stem + ".transcript.md") if has_files else None
         if md and md.exists():
             self.preview.setPlainText(md.read_text(encoding="utf-8"))
+        elif o["state"] == "asks":
+            who = o["user"].get("name") or o["user"].get("email") or "Someone"
+            self.preview.setPlainText(f"{who} would like this laptop to transcribe “{o['file']}”.\n\n"
+                                      + "\n".join("•  " + w for w in o.get("why", []))
+                                      + "\n\nAccept only if you know them and expected this. You are asked once for each person, and "
+                                        "again whenever an order names files that belong to somebody else.")
         elif o["state"] in ("cleared",):
             self.preview.setPlainText("The files were deleted from this laptop after they were sent back.\n\n"
                                       "Only this history is kept. To transcribe the recording again, the person "
@@ -554,7 +634,7 @@ class EngineView(QWidget):
                 "<p>People who use the Rangnge web app can ask this laptop to transcribe their recordings. "
                 "Their orders appear on the left when you press <b>Sync orders</b>.</p>"
                 "<p>Recordings are kept here only while they are being worked on: an hour after the transcript is "
-                "sent back, the files are deleted. The history of each order stays.</p>"
+                "sent back, the files are deleted (those of a failed order after a week). The history of each order stays.</p>"
                 "<p style='opacity:.75'>Nothing runs in the background. The internet is used only when you press "
                 "Sync orders or Send back.</p>")
 

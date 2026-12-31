@@ -3,6 +3,7 @@
 Rangnge is Laboya (West Sumba) for "to hear" (Kamus Budaya Hodana, 2025, p. 120)."""
 from __future__ import annotations
 
+import json
 import sys
 import time
 import traceback
@@ -10,7 +11,7 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import (QDir, QObject, QRectF, QSettings, QSortFilterProxyModel, Qt, QThread,
+from PySide6.QtCore import (QDir, QEvent, QObject, QRectF, QSettings, QSortFilterProxyModel, Qt, QThread,
                             QTimer, QUrl, Signal, Slot)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap, QSyntaxHighlighter, QTextCharFormat,
@@ -18,20 +19,24 @@ from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QKey
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QFileDialog, QFileSystemModel, QFormLayout,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QSlider, QSplitter, QStackedWidget,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QToolButton,
+                               QTableWidget, QTableWidgetItem, QTextEdit, QToolButton,
                                QTreeView, QVBoxLayout, QWidget)
 
 from core import (APP_NAME, APP_VERSION, AUDIO_EXTS, CPU_REPOS, DEVICE_CHOICES, LANG_CHOICES,
-                  MODEL_CHOICES, MODEL_FILES, SPEAKER_COLOURS, Cancelled, ModelDownloadError, Project,
+                  MODEL_CHOICES, MODEL_FILES, SPEAKER_COLOURS, SR, Cancelled, ModelDownloadError, Project,
                   Transcriber, Vault, apply_glossary, apply_glossary_line, app_data_dir, build_markdown,
-                  decode, doubtful, find_project_root, fmt_ts, has_transcript, line_prefix_end,
+                  checkpoint_file, decode, fmt_ts, has_transcript, line_prefix_end,
                   line_speaker, list_audio, migrate_old_models, models_dir, now_iso, parse_ts, read_json,
-                  rename_speaker, set_line_speaker, sidecar_path, threads_for, transcript_path,
-                  valid_model_dir, write_in_place, write_json, TS_RE, SPEAKER_RE, _vocab_prompt)
+                  rename_speakers, set_line_speaker, sidecar_path, threads_for, transcript_path,
+                  valid_model_dir, write_in_place, write_json, write_safe, TS_RE, SPEAKER_RE, _vocab_prompt)
 import cloud
-from speakers import STRONG, SpeakerFinder, VoiceLibrary, label_lines, suggest, voices_summary
+import transcript
+from exports import docx
+from speakers import (STRONG, SpeakerFinder, VoiceLibrary, label_lines, relabel_markdown, suggest,
+                      voices_summary)
 from monitor import SystemMonitor
 from player import AudioEngine
 
@@ -108,6 +113,13 @@ QTabBar::tab {{ background: transparent; padding: 6px 7px; border: none; color: 
 QTabBar::tab:selected {{ color: {T['text']}; border-bottom: 2px solid {T['ts']}; font-weight: 600; }}
 QTableWidget {{ background: {T['input']}; border: 1px solid {T['border']}; border-radius: 6px; gridline-color: {T['side']}; }}
 QTableWidget::item:selected {{ background: {T['select']}; color: {T['text']}; }}
+QListWidget {{ background: {T['input']}; border: 1px solid {T['border']}; border-radius: 6px; outline: 0; }}
+QListWidget::item {{ padding: 3px 2px; }}
+QListWidget::item:selected {{ background: {T['select']}; color: {T['text']}; }}
+QListWidget::indicator {{ width: 14px; height: 14px; border: 1px solid {T['border']}; border-radius: 3px; background: {T['input']}; }}
+QListWidget::indicator:checked {{ background: {T['ts']}; border-color: {T['ts']}; }}
+QPushButton#hintuse {{ background: transparent; border: none; color: {T['muted']}; font-size: 9pt; text-align: left; padding: 2px 4px; }}
+QPushButton#hintuse:hover {{ background: {T['select']}; color: {T['text']}; }}
 QHeaderView::section {{ background: {T['side']}; border: none; padding: 4px; font-weight: 600; }}
 QWidget#playerbar {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {T['panel']}, stop:1 {T['side']}); border: 1px solid {T['border']}; border-radius: 12px; }}
 QSlider::groove:horizontal {{ height: 4px; background: {T['border']}; border-radius: 2px; }}
@@ -288,6 +300,8 @@ class TranscriptEditor(QPlainTextEdit):
     addCorrection = Signal(str)
     addVocab = Signal(str)
     newSpeaker = Signal()
+    hearAgain = Signal()
+    copyQuote = Signal()
 
     def __init__(self):
         super().__init__()
@@ -349,6 +363,29 @@ class TranscriptEditor(QPlainTextEdit):
                 return t
             b = b.previous()
         return 0.0
+
+    def selected_span(self) -> tuple[float, float | None] | None:
+        """From the first selected line to the start of the line after the last one."""
+        cur, doc = self.textCursor(), self.document()
+        first, last = doc.findBlock(cur.selectionStart()), doc.findBlock(cur.selectionEnd())
+        while first.isValid() and parse_ts(first.text()) is None and first != doc.firstBlock():
+            first = first.previous()
+        a, b = parse_ts(first.text()), self._next_ts(last)
+        while b is not None and a is not None and b <= a:        # several lines in one second
+            last = last.next()
+            b = self._next_ts(last)
+        return (a, b) if a is not None else None
+
+    def next_doubt(self) -> float | None:
+        """Move to the next line the machine was unsure about (round again at the end)."""
+        marks = [(t, n) for t, n in self._marks if int(t) in self.hl.doubt]
+        if not marks:
+            return None
+        here = self.textCursor().blockNumber()
+        t, n = next((m for m in marks if m[1] > here), marks[0])
+        self.setTextCursor(QTextCursor(self.document().findBlockByNumber(n)))
+        self.centerCursor()
+        return t
 
     def word_for_action(self) -> str:
         cur = self.textCursor()
@@ -486,6 +523,11 @@ class TranscriptEditor(QPlainTextEdit):
             a = menu.addAction("↵   New line below for another voice\tCtrl+Shift+Enter", self.add_line_below)
             a.setEnabled(not ro)
             menu.addSeparator()
+        if t is not None:
+            a = menu.addAction("↻   Hear these lines again…" if cur.hasSelection() else "↻   Hear this line again…", self.hearAgain.emit)
+            a.setEnabled(not ro)
+            a = menu.addAction("❝   Copy as a quote", self.copyQuote.emit)
+            menu.addSeparator()
         a = menu.addAction(f"✎   Always correct “{short}”…\tCtrl+G" if word
                            else "✎   Always correct… (click on a word)")
         a.setEnabled(bool(word))
@@ -533,8 +575,8 @@ class VoicesDialog(QDialog):
         self.setWindowTitle("Who is speaking?")
         self.setMinimumWidth(560)
         v = QVBoxLayout(self)
-        v.addWidget(label("Listen to each voice, then choose who it is. Leave a voice as it is if you "
-                          "are not sure; you can come back later."))
+        v.addWidget(label("Listen to each voice, then choose who it is. A voice stays anonymous until you name it: "
+                          "use a real name only if the person agreed, or type a code such as P01."))
         from PySide6.QtWidgets import QGridLayout
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -542,21 +584,21 @@ class VoicesDialog(QDialog):
         for r, (lab_, info) in enumerate(voices.items()):
             secs = info.get("seconds", 0)
             grid.addWidget(QLabel(f"<b>{lab_}</b><br><span style='color:{T['muted']}'>speaks "
-                                  f"{fmt_ts(secs)[3:]}</span>"), r, 0)
+                                  f"{fmt_ts(secs)[3:]}</span>"), 2 * r, 0)
             b = QToolButton(text="▶ listen")
             smp = info.get("sample") or [0, 0]
             b.clicked.connect(lambda _=False, t=smp[0]: play(t))
-            grid.addWidget(b, r, 1)
+            grid.addWidget(b, 2 * r, 1)
             cb = QComboBox()
             cb.setEditable(True)
+            cb.setMinimumWidth(210)
             cb.addItem("— not sure yet —", "")
             for n in names:
                 cb.addItem(n, n)
             sug = info.get("suggestion")
             cur = info.get("confirmed") or ""
             hint = ""
-            if sug and not cur:
-                cur = sug[0]
+            if sug and not cur:                 # a suggestion is only a suggestion: nothing is chosen for you
                 hint = (f"sounds like {sug[0]} ({sug[1] * 100:.0f}%)" if sug[2] == "strong"
                         else f"might be {sug[0]} ({sug[1] * 100:.0f}%)")
             if cur:
@@ -565,17 +607,18 @@ class VoicesDialog(QDialog):
                     cb.addItem(cur, cur)
                     i = cb.count() - 1
                 cb.setCurrentIndex(i)
-            grid.addWidget(cb, r, 2)
+            grid.addWidget(cb, 2 * r, 2)
             rem = QCheckBox("remember voice")
             rem.setEnabled(library_on and bool(info.get("print")))
             rem.setChecked(library_on and bool(info.get("print")))
             rem.setToolTip("Adds this voiceprint to the folder's voice library" if library_on else
                            "Turn on the voice library in the Speakers tab first")
-            grid.addWidget(rem, r, 3)
+            grid.addWidget(rem, 2 * r, 3)
             if hint:
-                h = QLabel(hint)
-                h.setStyleSheet(f"color: {T['star']}; font-size: 8.5pt;")
-                grid.addWidget(h, r, 4)
+                h = QPushButton(f"{hint} · use this name", objectName="hintuse")
+                h.setAutoDefault(False)
+                h.clicked.connect(lambda _=False, c=cb, n=sug[0]: c.setEditText(n))
+                grid.addWidget(h, 2 * r + 1, 2, 1, 2)
             self.rows[lab_] = (cb, rem)
         v.addLayout(grid)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -586,10 +629,167 @@ class VoicesDialog(QDialog):
     def result_map(self) -> dict[str, tuple[str, bool]]:
         out = {}
         for lab_, (cb, rem) in self.rows.items():
-            name = cb.currentText().strip()
+            name = transcript.clean_name(cb.currentText())
             if name and name != "— not sure yet —":
                 out[lab_] = (name, rem.isChecked())
         return out
+
+
+class FindBox(QDialog):
+    """Find and replace in what people said: never in timestamps, names of speakers or the front matter."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win, self.ed = win, win.editor
+        self.setWindowTitle("Find and replace")
+        self.setMinimumWidth(420)
+        v = QVBoxLayout(self)
+        f = QFormLayout()
+        self.find, self.rep = QLineEdit(), QLineEdit()
+        f.addRow("Find:", self.find)
+        f.addRow("Replace with:", self.rep)
+        v.addLayout(f)
+        row = QHBoxLayout()
+        self.word, self.case = QCheckBox("Whole words"), QCheckBox("Same capitals")
+        self.word.setChecked(True)
+        self.info = label("", "muted", wrap=False)
+        for w in (self.word, self.case):
+            row.addWidget(w)
+            w.toggled.connect(self.count)
+        row.addStretch(1)
+        row.addWidget(self.info)
+        v.addLayout(row)
+        self.find.textChanged.connect(self.count)
+        row = QHBoxLayout()
+        for text, fn in (("Next", self.next), ("Replace", self.replace), ("Replace all", self.replace_all)):
+            b = QPushButton(text, objectName="primary" if text == "Next" else "")
+            b.setDefault(text == "Next")
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        v.addLayout(row)
+
+    def pattern(self):
+        return transcript.finder(self.find.text(), self.word.isChecked(), self.case.isChecked()) if self.find.text() else None
+
+    def hits(self):
+        """(position in the document, length) of every match."""
+        pat, out, b, front = self.pattern(), [], self.ed.document().firstBlock(), False
+        while pat and b.isValid():
+            text = b.text()
+            if b.blockNumber() == 0 and text.strip() == "---":
+                front = True
+            elif front:
+                front = text.strip() != "---"
+            elif not text.startswith("# "):
+                out += [(b.position() + m.start(), m.end() - m.start()) for m in pat.finditer(text, line_prefix_end(text)) if m.end() > m.start()]
+            b = b.next()
+        return out
+
+    def count(self, *_):
+        self.info.setText(f"{len(self.hits())} found" if self.find.text() else "")
+
+    def next(self):
+        hits, cur = self.hits(), self.ed.textCursor()
+        if hits:
+            self.select(next((h for h in hits if h[0] >= cur.selectionEnd()), hits[0]))
+
+    def select(self, hit):
+        c = self.ed.textCursor()
+        c.setPosition(hit[0])
+        c.setPosition(hit[0] + hit[1], QTextCursor.KeepAnchor)
+        self.ed.setTextCursor(c)
+        self.ed.centerCursor()
+
+    def _new(self, old):
+        from core import _keep_case
+        return self.rep.text() if self.case.isChecked() else _keep_case(old, self.rep.text())
+
+    def replace(self):
+        c = self.ed.textCursor()
+        if not self.ed.isReadOnly() and (c.selectionStart(), c.selectionEnd() - c.selectionStart()) in self.hits():
+            c.insertText(self._new(c.selectedText()))
+        self.next()
+        self.count()
+
+    def replace_all(self):
+        hits = self.hits()
+        if self.ed.isReadOnly() or not hits:
+            return
+        c = QTextCursor(self.ed.document())
+        c.beginEditBlock()                          # one Ctrl+Z puts everything back
+        for at, n in reversed(hits):
+            c.setPosition(at)
+            c.setPosition(at + n, QTextCursor.KeepAnchor)
+            c.insertText(self._new(c.selectedText()))
+        c.endEditBlock()
+        self.info.setText(f"{len(hits)} replaced")
+
+
+class AnonymousDialog(QDialog):
+    """A copy without names: codes for people, and a last look at words that could still give someone away."""
+
+    def __init__(self, win, doc, profiles, stem):
+        super().__init__(win)
+        self.win, self.doc, self.profiles, self.stem = win, doc, profiles, stem
+        self.setWindowTitle("Anonymous copy")
+        self.resize(660, 600)
+        v = QVBoxLayout(self)
+        v.addWidget(label("Speakers and people in your list are already replaced by codes. Below are other words that look like "
+                          "names: tick the ones that should disappear too. Read the text once more yourself before you share it."))
+        self.words = QListWidget()
+        self.words.setMaximumHeight(150)
+        for c in transcript.anonymous(doc, profiles).check:
+            self.add(c["word"], f"   ({c['n']}×)")
+        self.words.itemChanged.connect(self.draw)
+        v.addWidget(self.words)
+        row = QHBoxLayout()
+        self.more = QLineEdit(placeholderText="Another word to hide")
+        self.more.returnPressed.connect(self.hide_word)
+        b = QPushButton("Hide")
+        b.setAutoDefault(False)
+        b.clicked.connect(self.hide_word)
+        row.addWidget(self.more, 1)
+        row.addWidget(b)
+        v.addLayout(row)
+        self.view = QPlainTextEdit(readOnly=True)
+        v.addWidget(self.view, 1)
+        self.key = QCheckBox("Also save the key (which code is whom). Keep it apart from the text.")
+        v.addWidget(self.key)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        for text, ext in (("Cancel", None), ("Save as .txt", "txt"), ("Save as Word", "docx")):
+            b = QPushButton(text, objectName="primary" if ext == "docx" else "")
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, e=ext: self.save(e) if e else self.reject())
+            row.addWidget(b)
+        v.addLayout(row)
+        self.draw()
+
+    def add(self, word, note="", on=False):
+        it = QListWidgetItem(word + note)
+        it.setData(Qt.UserRole, word)
+        it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+        self.words.addItem(it)
+
+    def hide_word(self):
+        if self.more.text().strip():
+            self.add(self.more.text().strip(), on=True)
+            self.more.clear()
+            self.draw()
+
+    def draw(self, *_):
+        hide = [it.data(Qt.UserRole) for it in map(self.words.item, range(self.words.count())) if it.checkState() == Qt.Checked]
+        self.out = transcript.anonymous(self.doc, self.profiles, hide)
+        self.view.setPlainText(self.out.text)
+
+    def save(self, ext):
+        o, stem = self.out, transcript.safe_stem(self.stem, self.out.codes)
+        data = docx(o.title if o.title and stem == self.stem else "Anonymous transcript", o.paras) if ext == "docx" else o.text.encode("utf-8")
+        f = self.win.save_export(stem + " (anonymous)", ext, data)
+        if f and self.key.isChecked():
+            self.win.save_export(stem + " (key)", "csv", ("\ufeff" + o.key).encode("utf-8"))
+        if f:
+            self.accept()
 
 
 # ======================================================================== charts
@@ -695,11 +895,20 @@ class SparkChart(QWidget):
 
 
 # ======================================================================== worker
+class Trouble(Exception):
+    """Something the person should hear about, in plain words. `kind` says what."""
+
+    def __init__(self, kind, text):
+        super().__init__(text)
+        self.kind = kind
+
+
 class Worker(QObject):
     progress = Signal(str, float, str, float)   # audio path, fraction (-1 busy), latest line, audio secs
     done = Signal(str, str, int, int)           # audio, transcript, corrections applied, voices to confirm
     failed = Signal(str, str)                   # audio, message ("cancelled" if cancelled)
     log = Signal(str)
+    passage = Signal(str, dict)                 # audio, {"span": (a, b), "segments": […]}
 
     def __init__(self):
         super().__init__()
@@ -707,55 +916,50 @@ class Worker(QObject):
         self.engine = Transcriber(self.log.emit)
         self.finder = SpeakerFinder(self.log.emit)
 
-    # -- checkpoints: long recordings survive a stop or a crash -------------
-    @staticmethod
-    def _ck_file(path: Path, opts: dict) -> Path:
-        import hashlib
-        key = f"{path}|{opts.get('engine')}|{opts.get('model')}|{opts.get('language')}"
-        d = app_data_dir() / "checkpoints"
-        d.mkdir(exist_ok=True)
-        return d / (hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
-
     @Slot(str, dict)
     def job(self, audio: str, opts: dict):
         self.cancel = False
         path = Path(audio)
-        status_t = [0.0, -1.0]
-
-        def status(state, frac=None, msg=""):
-            return            # engine orders: the network is used only at Sync and Send back
 
         def progress(f, line, secs):
             self.progress.emit(audio, f, line, secs)
-            if f >= 0:
-                status("working", f * 0.9)
 
         try:
             project = Project(Path(opts["vault"]))
-            vocab = project.load_vocab() + [s for s in project.load_speakers() if s not in project.load_vocab()]
-            status("working", 0.0)
+            vocab = list(dict.fromkeys(project.load_vocab() + project.load_speakers()))
             self.progress.emit(audio, -1, "", 0)
-            samples = decode(path)
-            ck = self._ck_file(path, opts)
+            try:
+                samples = decode(path)
+            except MemoryError:
+                raise
+            except Exception as e:
+                tech_log(traceback.format_exc())
+                raise Trouble("unreadable", f"The sound in {path.name} could not be read. The file may be damaged or incomplete.") from e
+            if opts.get("span"):
+                return self._passage(audio, samples, opts, vocab, progress)
+            ck = checkpoint_file(path, opts)
             resume = (read_json(ck, {}) or {}).get("segments", [])
             prev = ((read_json(sidecar_path(path), {}) or {}).get("result")) or {}
-            if opts.get("relabel_only") and prev.get("segments"):
-                segs, meta = prev["segments"], dict(prev.get("meta") or {})
+            relabel = bool(opts.get("relabel_only")) and has_transcript(path)
+            if relabel:
+                segs, meta = prev.get("segments") or [], dict(prev.get("meta") or {"duration": len(samples) / SR})
                 self.log.emit(f"Keeping the words of {path.name}; finding the speakers again.")
             elif opts.get("engine") == "openai":
                 segs, meta = cloud.openai_transcribe(
-                    samples, cloud.get_key("openai"), opts["language"], _vocab_prompt(opts["language"], vocab),
+                    samples, cloud.get_key("openai"), opts["language"], _vocab_prompt(opts["language"], [v for v in project.load_vocab() if v not in project.load_speakers()]),   # people's names stay here
                     progress, lambda: self.cancel, self.log.emit)
             else:
                 segs, meta = self.engine.run(
                     samples, opts["model"], opts["device"], opts["language"], vocab,
                     on_progress=progress, is_cancelled=lambda: self.cancel,
                     model_dir=opts.get("model_dir", ""), cpu_percent=opts.get("cpu_percent", 80),
-                    resume=resume, on_checkpoint=lambda done: write_json(ck, {"audio": str(path), "segments": done}))
+                    resume=resume, on_checkpoint=lambda done: write_safe(ck, json.dumps({"audio": str(path), "segments": done}, ensure_ascii=False)))
+            if not segs and not relabel:
+                raise Trouble("silent", f"No speech was heard in {path.name}.")
 
             # -- who is speaking -------------------------------------------------
             turns, voices, order = [], {}, {}
-            if opts.get("diarize", True) and segs:
+            if relabel or opts.get("diarize", True):
                 self.progress.emit(audio, -1, "", 0)
                 self.log.emit(f"Listening for different voices in {path.name}…")
                 try:
@@ -766,15 +970,23 @@ class Worker(QObject):
                     raise
                 except Exception as e:
                     tech_log(traceback.format_exc())
+                    if relabel:
+                        raise Trouble("speakers", "The voices in this recording could not be told apart; the transcript was left as it was.") from e
                     self.log.emit(f"Speaker detection was skipped ({type(e).__name__}: {e}).")
                     turns = []
             if turns:
-                lines, order = label_lines(segs, turns)
+                if relabel:                      # the person's own words and corrections stay; only the voices change
+                    order = {k: i + 1 for i, k in enumerate(dict.fromkeys(t[2] for t in turns))}
+                    lines = []
+                else:
+                    lines, order = label_lines(segs, turns)
                 lib_on = bool(project.settings.get("voice_library"))
                 voices = voices_summary(self.finder, samples, turns, order, with_prints=lib_on)
                 if lib_on:
                     suggest(voices, VoiceLibrary(project.root))
                 self.log.emit(f"Found {len(order)} voice(s).")
+            elif relabel:
+                raise Trouble("speakers", "No voices were found; the transcript was left as it was.")
             else:
                 lines = [(s_["start"], None, s_["text"]) for s_ in segs]
 
@@ -790,6 +1002,7 @@ class Worker(QObject):
                     voices[lab_]["confirmed"] = name
                     voices[lab_]["auto"] = True
 
+            result = {"meta": meta, "segments": segs, "turns": turns, "order": {str(k): v for k, v in order.items()}, "voices": voices}
             rows = project.load_glossary()
             fixed, n = [], 0
             for st, sp, tx in lines:
@@ -800,16 +1013,16 @@ class Worker(QObject):
             out = transcript_path(path)
             if has_transcript(path):
                 project.backup(out)
-            write_in_place(out, build_markdown(path, fixed, meta))
+            write_in_place(out, relabel_markdown(out.read_text(encoding="utf-8"), result) if relabel
+                           else build_markdown(path, fixed, meta))
 
             sc_file = sidecar_path(path)
             sc = read_json(sc_file, {}) or {}
-            sc.update({"app": APP_NAME, "version": 1, "source": path.name, "updated": now_iso(),
-                       "result": {"meta": meta, "segments": segs, "turns": turns, "voices": voices}})
+            sc.update({"app": APP_NAME, "version": max(1, int(sc.get("version") or 1)), "source": path.name,
+                       "updated": now_iso(), "result": result})
             write_json(sc_file, sc)
             for name in assigned.values():
                 project.add_speaker(name)
-            status("done", 1.0)
             try:
                 ck.unlink(missing_ok=True)
             except Exception:
@@ -817,16 +1030,32 @@ class Worker(QObject):
             pending = sum(1 for v in voices.values() if not v.get("confirmed"))
             self.done.emit(audio, str(out), n, pending)
         except Cancelled:
-            status("queued", None, "Paused on the engine; it will continue later.")
             self.failed.emit(audio, "cancelled")
+        except Trouble as e:
+            self.failed.emit(audio, f"{e.kind}|{e}")
         except ModelDownloadError as e:
             tech_log(traceback.format_exc())
-            status("failed", None, "The engine could not download its speech model.")
             self.failed.emit(audio, "network|" + str(e))
+        except MemoryError:
+            self.failed.emit(audio, "memory|This recording needs more memory than is free now. Close other programs and try again.")
         except Exception as e:
             tech_log(traceback.format_exc())
-            status("failed", None, f"{type(e).__name__}: {e}")
-            self.failed.emit(audio, f"{type(e).__name__}: {e}")
+            self.failed.emit(audio, f"error|{type(e).__name__}: {e}")
+
+    def _passage(self, audio, samples, opts, vocab, progress):
+        """Hear only a few lines again, perhaps in another language or with a more careful model."""
+        a, b = opts["span"]
+        i, j = max(0, int((a - 0.3) * SR)), min(len(samples), int(b * SR)) if b else len(samples)
+        segs, _meta = self.engine.run(samples[i:j], opts["model"], opts["device"], opts["language"], vocab,
+                                      on_progress=progress, is_cancelled=lambda: self.cancel,
+                                      model_dir="" if opts.get("own_model") else opts.get("model_dir", ""), cpu_percent=opts.get("cpu_percent", 80))
+        off = i / SR
+        for s in segs:
+            s["start"], s["end"] = round(max(a, s["start"] + off), 2), round(s["end"] + off, 2)
+            s["words"] = [[round(max(a, w[0] + off), 2), round(w[1] + off, 2), *w[2:]] for w in s.get("words") or []]
+        if not segs:
+            raise Trouble("silent", "No speech was heard in those lines; they were left as they were.")
+        self.passage.emit(audio, {"span": (a, b), "segments": segs})
 
 
 # ======================================================================== main window
@@ -839,6 +1068,10 @@ class MainWindow(QMainWindow):
         self.vault: Vault | None = None
         self.current: Path | None = None       # current audio file
         self.dirty = False
+        self.disk_text = None                   # the open transcript as it was last seen on disk
+        self.segments: list[dict] = []          # what the machine heard in it, with word times
+        self.vault_stamp = None
+        self.quiet_job = False                  # the open transcript stays visible while it is worked on
         self.queue: list[Path] = []
         self.running: Path | None = None
         self._loading = False
@@ -859,6 +1092,7 @@ class MainWindow(QMainWindow):
         self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
         self.worker.log.connect(self.log)
+        self.worker.passage.connect(self.on_passage)
         self.thread.start()
 
         self.order_jobs: dict[str, str] = {}     # audio path in the engine cache -> order id
@@ -1060,6 +1294,24 @@ class MainWindow(QMainWindow):
         pl.addWidget(self.speed_cb)
         pl.addWidget(self.follow)
         v.addWidget(pb)
+        tools = QHBoxLayout()
+        self.b_doubt = QPushButton("Next unsure")
+        self.b_doubt.setToolTip("Go to the next line the machine was unsure about, and play it (Alt+Down)")
+        self.b_doubt.clicked.connect(self.next_doubt)
+        b_find = QPushButton("Find and replace")
+        b_find.setToolTip("Ctrl+F")
+        b_find.clicked.connect(self.open_find)
+        self.b_export = QPushButton("Export")
+        em = QMenu(self.b_export)
+        for text, kind in (("Word (.docx, with times)", "docx"), ("Clean text (.txt, paragraphs, no times)", "txt"),
+                           ("Subtitles (.srt)", "srt"), (None, None), ("Anonymous copy…", "anonymous")):
+            em.addAction(text, lambda k=kind: self.export(k)) if text else em.addSeparator()
+        self.b_export.setMenu(em)
+        for b in (self.b_doubt, b_find, self.b_export):
+            tools.addWidget(b)
+        tools.addStretch(1)
+        self.tools = [self.b_doubt, b_find, self.b_export]
+        v.addLayout(tools)
         self.player_msg = label("", "muted")
         self.player_msg.hide()
         v.addWidget(self.player_msg)
@@ -1084,6 +1336,8 @@ class MainWindow(QMainWindow):
         self.editor.addCorrection.connect(self.add_correction)
         self.editor.addVocab.connect(self.add_vocab_word)
         self.editor.newSpeaker.connect(self.new_speaker_for_line)
+        self.editor.hearAgain.connect(self.hear_again)
+        self.editor.copyQuote.connect(self.copy_quote)
         self.editor.speakers_fn = self.speaker_names
         self.editor.now_fn = self.playback_time
         v.addWidget(self.editor, 1)
@@ -1128,6 +1382,10 @@ class MainWindow(QMainWindow):
         gl.addLayout(row)
         b = QPushButton("Apply glossary to this transcript", objectName="primary")
         b.clicked.connect(self.apply_glossary_current)
+        gl.addWidget(b)
+        b = QPushButton("Learn from my corrections…")
+        b.setToolTip("Words you corrected more than once in the open transcript, offered as glossary entries")
+        b.clicked.connect(self.learn_corrections)
         gl.addWidget(b)
         b = QPushButton("Apply to all transcripts in folder")
         b.clicked.connect(self.apply_glossary_all)
@@ -1175,7 +1433,7 @@ class MainWindow(QMainWindow):
         self.b_who.clicked.connect(self.open_voices_dialog)
         sl.addWidget(self.b_who)
         b = QPushButton("Find speakers in this recording again")
-        b.setToolTip("Re-detect voices for the open transcript (keeps the words, relabels the lines)")
+        b.setToolTip("Re-detect voices for the open transcript. Your corrections stay; only the speaker names change")
         b.clicked.connect(self.redetect_speakers)
         sl.addWidget(b)
         sl.addSpacing(6)
@@ -1367,6 +1625,7 @@ class MainWindow(QMainWindow):
         keys = [("Ctrl+S", self.save_current), ("Ctrl+Space", self.toggle_play),
                 ("Ctrl+Shift+Space", self.play_current_line),
                 ("Alt+Left", lambda: self.nudge(-5)), ("Alt+Right", lambda: self.nudge(5)),
+                ("Ctrl+F", self.open_find), ("Alt+Down", self.next_doubt),
                 ("Ctrl+O", self.choose_vault), ("Alt+0", lambda: self.editor.assign_speaker(None))]
         for i in range(9):
             keys.append((f"Alt+{i + 1}", lambda n=i: self.assign_speaker_index(n)))
@@ -1404,6 +1663,7 @@ class MainWindow(QMainWindow):
 
     def open_vault(self, root: Path):
         self.save_current()
+        self.vault_stamp = None
         self.vault = Project(root)
         self.vault.ensure()
         if self.vault.data.get("migrated_from") and not self.vault.data.get("migration_noted"):
@@ -1521,19 +1781,25 @@ class MainWindow(QMainWindow):
     def load_transcript(self):
         p = self.current
         tp = transcript_path(p)
+        self.disk_text = tp.read_text(encoding="utf-8") if tp.exists() else None
         self._loading = True
         if tp.exists() and not has_transcript(p):
             self.editor.setPlainText("")
             self.doc_sub.setText(f"{p.name}  ·  waiting for an engine (sent from the web app)")
         elif tp.exists():
-            self.editor.setPlainText(tp.read_text(encoding="utf-8"))
+            self.editor.setPlainText(self.disk_text)
             self.doc_sub.setText(f"{p.name}  ·  transcript: {tp.name}")
         else:
             self.editor.setPlainText("")
             self.doc_sub.setText(f"{p.name}  ·  not transcribed yet")
         self.editor.setReadOnly(self.running == p)
-        segs = (((read_json(sidecar_path(p), {}) or {}).get("result")) or {}).get("segments") or []
-        self.editor.hl.doubt = {int(sg["start"]) for sg in segs if doubtful(sg)}
+        self.segments = (((read_json(sidecar_path(p), {}) or {}).get("result")) or {}).get("segments") or []
+        lines = transcript.parse(self.editor.toPlainText()).lines
+        self.editor.hl.doubt = {int(lines[i].t) for i in transcript.doubt_lines(lines, self.segments)}
+        for b in self.tools:
+            b.setEnabled(bool(lines))
+        self.b_doubt.setVisible(bool(self.editor.hl.doubt))
+        self.b_doubt.setText(f"Next unsure ({len(self.editor.hl.doubt)})")
         self.editor.hl.rehighlight()
         self._loading = False
         self.dirty = False
@@ -1545,14 +1811,220 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self.autosave.start()
 
-    def save_current(self):
+    def save_current(self) -> bool:
+        """True when nothing typed is left unsaved."""
         if not (self.dirty and self.current):
+            return True
+        text, tp = self.editor.toPlainText(), transcript_path(self.current)
+        if not text.strip():                        # an emptied editor never empties the file
+            self.dirty = False
+            return True
+        try:
+            there = tp.read_text(encoding="utf-8") if tp.exists() else None
+            note = ""
+            if there is not None and there != self.disk_text and there != text:      # the web app or Drive wrote here meanwhile
+                kept = self.vault.backup(tp)
+                note = f" It was also changed elsewhere; that version is kept in .rangnge/backups as “{kept.name}”."
+                self.log(f"{tp.name} was changed here and elsewhere. The other version is kept as {kept.name}.")
+            write_in_place(tp, text)
+        except OSError as e:
+            self.status.setText(f"Not saved yet: {tp.name} is in use or the disk is full. Trying again…")
+            tech_log(f"save: {tp}: {e}")
+            self.autosave.start(5000)
+            return False
+        self.autosave.setInterval(1200)
+        self.disk_text, self.dirty = text, False
+        self.status.setText(f"Saved {tp.name}.{note}")
+        return True
+
+    def look_again(self):
+        """Back in this window: pick up what the web app or Google Drive changed in the meantime."""
+        if not self.vault or self.running or QApplication.activeModalWidget():
             return
-        text = self.editor.toPlainText()
-        if text.strip():
-            write_in_place(transcript_path(self.current), text)
-            self.status.setText(f"Saved {transcript_path(self.current).name}")
-        self.dirty = False
+        try:
+            stamp = self.vault.file.stat().st_mtime_ns
+            if stamp != self.vault_stamp and self.gloss.state() != QAbstractItemView.EditingState \
+                    and self.spk.state() != QAbstractItemView.EditingState and not self.vocab_timer.isActive():
+                if self.vault_stamp is not None:
+                    self.vault.reload()
+                    self.load_vault_settings()
+                self.vault_stamp = stamp
+            if self.current and not self.dirty:
+                tp = transcript_path(self.current)
+                if tp.exists() and tp.read_text(encoding="utf-8") != self.disk_text:
+                    sb = self.editor.verticalScrollBar().value()
+                    self.load_transcript()
+                    self.editor.verticalScrollBar().setValue(sb)
+                    self.status.setText("This transcript was changed elsewhere; you see the newest version.")
+        except OSError as e:
+            tech_log(f"look again: {e}")
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "editor"):
+            QTimer.singleShot(0, self.look_again)
+
+    # ------------------------------------------------------------------ correcting faster
+    def doc_now(self) -> transcript.Doc:
+        return transcript.parse(self.editor.toPlainText())
+
+    def next_doubt(self):
+        t = self.editor.next_doubt() if self.current else None
+        if t is None:
+            self.status.setText("No unsure lines in this transcript.")
+        else:
+            self.seek_play(t)
+
+    def copy_quote(self):
+        n = sum(1 for _t, k in self.editor._marks if k <= self.editor.textCursor().blockNumber()) - 1
+        lines = self.doc_now().lines
+        if 0 <= n < len(lines) and self.current:
+            ln = lines[n]
+            QApplication.clipboard().setText(f"“{ln.text.strip()}” ({ln.spk or 'unknown speaker'}, {self.current.name}, {fmt_ts(ln.t)})")
+            self.status.setText("Quote copied.")
+
+    def open_find(self):
+        if not self.current:
+            return
+        if not getattr(self, "find_box", None):
+            self.find_box = FindBox(self)
+        w = self.editor.textCursor().selectedText()
+        if w and "\u2029" not in w and len(w) < 80:
+            self.find_box.find.setText(w)
+        self.find_box.show()
+        self.find_box.raise_()
+        self.find_box.find.setFocus()
+        self.find_box.find.selectAll()
+        self.find_box.count()
+
+    def learn_corrections(self):
+        found = transcript.learned(self.doc_now(), self.segments, self.glossary_rows()) if self.current else []
+        if not found:
+            QMessageBox.information(self, APP_NAME, "Nothing to suggest yet. When you correct the same word at least twice in a "
+                                    "transcript, it is offered here.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Learn from my corrections")
+        v = QVBoxLayout(dlg)
+        v.addWidget(label("You corrected these more than once in this transcript. Tick the ones Rangnge should always correct:"))
+        boxes = []
+        for e in found:
+            cb = QCheckBox(f"{e['heard']}  →  {e['correct']}   ({e['n']}×)")
+            boxes.append((cb, e))
+            v.addWidget(cb)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            rows = [(e["heard"], e["correct"]) for cb, e in boxes if cb.isChecked()]
+            for a, b in rows:
+                self.add_gloss_row(a, b)
+            self.status.setText(f"{len(rows)} correction(s) added to the glossary." + (" Press “Apply glossary” to use them here too." if rows else ""))
+
+    def hear_again(self):
+        span = self.editor.selected_span()
+        if not span or not self.current:
+            return
+        if self.running:
+            self.status.setText("Wait for the running job to finish first.")
+            return
+        a, b = span
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Hear these lines again")
+        v = QVBoxLayout(dlg)
+        v.addWidget(label(f"Rangnge listens again from {fmt_ts(a)} to {fmt_ts(b) if b else 'the end'} and replaces only those lines. Useful when "
+                          "people switch to another language, or with a more careful model. Your current version is kept in .rangnge/backups."))
+        form = QFormLayout()
+        lang, model = QComboBox(), QComboBox()
+        for text, k in LANG_CHOICES:
+            lang.addItem(text, k)
+        lang.setCurrentIndex(max(0, lang.findData(self.cb_lang.currentData())))
+        if self.model_dir:
+            model.addItem("Your own model folder", "")
+        for text, k in MODEL_CHOICES:
+            here = valid_model_dir(models_dir() / "cpu" / k)
+            model.addItem(text + ("" if here else "  · downloads first"), k)
+        model.setCurrentIndex(0 if self.model_dir else max(0, model.findData(self.cb_model.currentData())))
+        form.addRow("Language:", lang)
+        form.addRow("Accuracy:", model)
+        v.addLayout(form)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.addButton("Hear again", QDialogButtonBox.AcceptRole)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            k = model.currentData()
+            self.enqueue([self.current], extra={"span": (a, b), "language": lang.currentData(), "engine": "local", "device": "cpu",
+                                                **({"model": k, "own_model": True} if k else {})})
+
+    @Slot(str, dict)
+    def on_passage(self, audio, res):
+        try:
+            self._put_passage(audio, res)
+        except Exception as e:  # noqa: BLE001
+            tech_log(traceback.format_exc())
+            self.on_failed(audio, f"error|{type(e).__name__}: {e}")
+            return
+        self._finish(audio)
+
+    def _put_passage(self, audio, res):
+        """The lines were heard again: put them in place of the old ones, in the file and in the machine's record."""
+        path, (a, b) = Path(audio), res["span"]
+        b = b if b is not None else float("inf")
+        tp, sc_file = transcript_path(path), sidecar_path(path)
+        d = transcript.parse(tp.read_text(encoding="utf-8"))
+        sc = read_json(sc_file, {}) or {}
+        result = sc.setdefault("result", {})
+        who = {ln.spk for ln in d.lines if a <= ln.t < b}
+        turns = [tuple(t) for t in result.get("turns") or []]
+        if len(who) == 1 or not turns:
+            only = who.pop() if len(who) == 1 else None
+            new = [(g["start"], only, g["text"]) for g in res["segments"]]
+        else:                                        # several voices: the turns found earlier say who
+            order = {int(k): v for k, v in (result.get("order") or {}).items()} or None
+            new, _o = label_lines(res["segments"], turns, order)
+            names = {k: v.get("confirmed") or k for k, v in (result.get("voices") or {}).items()}
+            new = [(t, names.get(sp, sp), x) for t, sp, x in new]
+        rows = self.vault.load_glossary()
+        transcript.replace_span(d, a, b, [transcript.Line(max(a, int(t)), sp, apply_glossary_line(x, rows)[0]) for t, sp, x in new])
+        self.vault.backup(tp)
+        write_in_place(tp, transcript.serialize(d))
+        result["segments"] = transcript.splice_segments(result.get("segments"), a, b, res["segments"])
+        write_json(sc_file, sc)
+        self.log(f"Heard {fmt_ts(a)} again in {path.name}: {len(new)} line(s).")
+
+    # ------------------------------------------------------------------ exports
+    def export(self, kind):
+        if not self.current:
+            return
+        self.save_current()
+        d, stem = self.doc_now(), self.current.stem
+        if kind == "anonymous":
+            return AnonymousDialog(self, d, self.speaker_profiles(), stem).exec()
+        duration = (((read_json(sidecar_path(self.current), {}) or {}).get("result") or {}).get("meta") or {}).get("duration")
+        if kind == "docx":
+            people = ", ".join(dict.fromkeys(ln.spk for ln in d.lines if ln.spk))
+            data = docx(d.title or stem, transcript.paragraphs(d), [("Recording", self.current.name), ("Length", fmt_ts(duration) if duration else ""), ("Speakers", people)])
+        else:
+            data = (transcript.to_text(d) if kind == "txt" else transcript.to_srt(d, duration, self.segments)).encode("utf-8")
+        self.save_export(stem, kind, data)
+
+    def save_export(self, stem, ext, data: bytes) -> Path | None:
+        names = {"docx": "Word document (*.docx)", "txt": "Text (*.txt)", "srt": "Subtitles (*.srt)", "csv": "Table (*.csv)"}
+        where = self.settings.value("export_dir", "") or str(self.current.parent)
+        f, _ = QFileDialog.getSaveFileName(self, "Export", str(Path(where) / f"{stem}.{ext}"), names[ext])
+        if not f:
+            return None
+        try:
+            Path(f).write_bytes(data)
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, f"Could not write that file. Is it open in Word?\n\n{e}")
+            return None
+        self.settings.setValue("export_dir", str(Path(f).parent))
+        self.status.setText(f"Exported {Path(f).name}")
+        return Path(f)
 
     # ------------------------------------------------------------------ player
     def show_player_msg(self, text):
@@ -1570,7 +2042,7 @@ class MainWindow(QMainWindow):
 
     def on_audio_failed(self, path, msg):
         if self.current and str(self.current) == path or not path:
-            self.show_player_msg(f"This recording can't be played: {msg}")
+            self.show_player_msg("This recording can't be played. The file may be damaged or incomplete. (Details in the technical log.)")
             tech_log(f"playback: {path}: {msg}")
 
     def playback_time(self):
@@ -1597,6 +2069,8 @@ class MainWindow(QMainWindow):
     def toggle_play(self):
         if not self.current:
             return
+        if not self.engine.playing and self.engine.position() > 1.5:
+            self.engine.seek(self.engine.position() - 1.5)       # like a transcriber's pedal: start again a breath earlier
         self.engine.toggle()
         self.tick(force=True)
 
@@ -1661,7 +2135,6 @@ class MainWindow(QMainWindow):
         heard, right = dlg.heard.text().strip(), dlg.correct.text().strip()
         if not heard:
             return
-        rows = self.glossary_rows()
         for r in range(self.gloss.rowCount()):        # replace an existing rule for the same word
             it = self.gloss.item(r, 0)
             if it and it.text().strip().lower() == heard.lower():
@@ -1734,10 +2207,10 @@ class MainWindow(QMainWindow):
         out = []
         for r in range(self.spk.rowCount()):
             it = self.spk.item(r, 1)
-            if it and it.text().strip():
+            if it and transcript.clean_name(it.text()):
                 g = lambda c: (self.spk.item(r, c).text().strip() if self.spk.item(r, c) else "")
                 col = self.spk.item(r, 4)
-                out.append({"name": it.text().strip(), "role": g(2), "code": g(3),
+                out.append({"name": transcript.clean_name(it.text()), "role": g(2), "code": g(3),
                             "colour": col.data(Qt.UserRole) if col else SPEAKER_COLOURS[r % len(SPEAKER_COLOURS)]})
         return out
 
@@ -1808,8 +2281,8 @@ class MainWindow(QMainWindow):
 
     def new_speaker_for_line(self):
         name, ok = QInputDialog.getText(self, "New speaker", "Name (e.g. Pak Umbu, Ibu Rambu, Interviewer):")
-        if ok and name.strip():
-            name = name.strip()
+        name = transcript.clean_name(name)
+        if ok and name:
             if name not in self.speaker_names():
                 self.add_speaker_row({"name": name})
             self.editor.assign_speaker(name)
@@ -1857,10 +2330,8 @@ class MainWindow(QMainWindow):
         self.save_current()
         text = self.editor.toPlainText()
         lib = VoiceLibrary(self.vault.root) if lib_on else None
+        text, _n = rename_speakers(text, {voices[k].get("confirmed") or k: name for k, (name, _r) in mapping.items()})
         for lab_, (name, remember) in mapping.items():
-            old = voices[lab_].get("confirmed") or lab_
-            if old != name:
-                text, _n = rename_speaker(text, old, name)
             voices[lab_]["confirmed"] = name
             voices[lab_].pop("auto", None)
             if name not in self.speaker_names():
@@ -1891,17 +2362,14 @@ class MainWindow(QMainWindow):
         if not self.current or self.running:
             self.status.setText("Open a recording first (and wait for any running job).")
             return
-        sc = read_json(sidecar_path(self.current), {}) or {}
-        if not (sc.get("result") or {}).get("segments"):
-            QMessageBox.information(self, APP_NAME, "This transcript was made by Transkrip 1.x, which did not "
-                                    "keep word timings. Transcribe it again to find the speakers "
-                                    "(your current version is backed up first).")
+        if not has_transcript(self.current):
+            self.status.setText("Transcribe this recording first.")
             return
         if QMessageBox.question(
                 self, "Find speakers again",
-                "Rangnge will listen for voices again and rebuild this transcript from the machine's "
-                "original words (no new transcription needed).\n\nHand edits to the text are not carried "
-                "over; your current version is saved in .rangnge/backups first. Continue?") != QMessageBox.Yes:
+                "Rangnge will listen for voices again and give every line a speaker. The words, with your corrections, stay as "
+                "they are.\n\nNames you gave the lines are replaced by Speaker 1, 2…; your current version is saved in "
+                ".rangnge/backups first. Continue?") != QMessageBox.Yes:
             return
         self.enqueue([self.current], extra={"relabel_only": True})
 
@@ -1994,7 +2462,7 @@ class MainWindow(QMainWindow):
             "If the automatic download keeps failing, download the model in your browser:<br><br>"
             f"1. Open <a href='{url}'>{url}</a><br>"
             "2. Download these files (click each, then the download arrow):<br>"
-            f"&nbsp;&nbsp;&nbsp;<b>{', '.join(MODEL_FILES)}</b><br>"
+            f"&nbsp;&nbsp;&nbsp;<b>{', '.join(MODEL_FILES).replace('.*', ' (.json or .txt)')}</b><br>"
             "3. Put them together in one new folder, e.g. Documents\\Rangnge model.<br>"
             "4. Press <b>Choose folder</b> and select that folder.")
         box.setTextInteractionFlags(Qt.TextBrowserInteraction)
@@ -2011,7 +2479,7 @@ class MainWindow(QMainWindow):
         found = valid_model_dir(d)
         if not found:
             QMessageBox.warning(self, APP_NAME, "That folder doesn't contain a complete model.\n\n"
-                                "It needs at least model.bin, config.json and tokenizer.json.")
+                                "It needs at least model.bin, config.json, tokenizer.json and vocabulary.json (or .txt).")
             return False
         self.set_model_dir(str(found))
         self.log(f"Model folder set: {found}")
@@ -2087,18 +2555,19 @@ class MainWindow(QMainWindow):
     def enqueue(self, files, confirm_overwrite=False, extra=None):
         if not self.vault:
             return
-        if confirm_overwrite and len(files) == 1 and has_transcript(files[0]) and not (extra or {}).get("relabel_only"):
+        if confirm_overwrite and len(files) == 1 and has_transcript(files[0]):
             if QMessageBox.question(self, "Transcribe again?",
                                     f"“{files[0].name}” already has a transcript. Transcribe it again?\n"
                                     "Your current version (with any edits) is kept in .rangnge/backups.") \
                     != QMessageBox.Yes:
                 return
         if self.cb_engine.currentData() != "local" and not cloud.get_key(self.cb_engine.currentData()) \
-                and not (extra or {}).get("relabel_only"):
+                and not (extra or {}).get("relabel_only") and not (extra or {}).get("span"):
             QMessageBox.information(self, APP_NAME, "Add your own API key in Settings → Who does the "
                                     "listening, or switch back to “This computer”.")
             return
-        self.save_current()
+        if not self.save_current():
+            return
         busy = {str(p) for p, _ in self.queue} | ({str(self.running)} if self.running else set())
         for f in files:
             if str(f) not in busy:
@@ -2121,7 +2590,8 @@ class MainWindow(QMainWindow):
         self.log(f"{'Order: ' if extra.get('from_order') else ''}Transcribing {path.name} …")
         if self.running == self.current:
             self._loading = True
-            if not extra.get("relabel_only"):
+            self.quiet_job = bool(extra.get("relabel_only") or extra.get("span"))
+            if not self.quiet_job:
                 self.editor.setPlainText("")
             self._loading = False
             self.editor.setReadOnly(True)
@@ -2166,7 +2636,7 @@ class MainWindow(QMainWindow):
         self.prog.setRange(0, 1000)
         self.prog.setValue(int(frac * 1000))
         self.status.setText(f"Transcribing {name} — {frac * 100:.0f}%{eta}{left}")
-        if line and self.current and str(self.current) == audio:
+        if line and not self.quiet_job and self.current and str(self.current) == audio:
             self._loading = True
             self.editor.appendPlainText(line)
             self._loading = False
@@ -2185,7 +2655,7 @@ class MainWindow(QMainWindow):
     def on_failed(self, audio, msg):
         oid = self.order_jobs.pop(audio, None)
         if oid:
-            self.engine_view.job_done(oid, False, msg.split("|")[0] if msg.startswith("network|") else msg)
+            self.engine_view.job_done(oid, False, msg)
         if msg == "cancelled":
             self.log(f"Stopped {Path(audio).name} (the part done so far is saved and will be resumed)")
         elif msg.startswith("network|"):
@@ -2212,7 +2682,9 @@ class MainWindow(QMainWindow):
         else:
             self.log(f"Could not transcribe {Path(audio).name}. (Details in the technical log.)")
             if not oid:
-                QMessageBox.warning(self, APP_NAME, f"Could not transcribe {Path(audio).name}:\n\n{msg}\n\n"
+                kind, _, text = msg.partition("|")
+                QMessageBox.warning(self, APP_NAME, text if kind != "error" else
+                                    f"Could not transcribe {Path(audio).name}:\n\n{text}\n\n"
                                     "Use Activity → Open technical log to see the details.")
         self._finish(audio)
 
@@ -2238,7 +2710,10 @@ class MainWindow(QMainWindow):
                 self, APP_NAME, "A transcription is still running. Quit anyway?") != QMessageBox.Yes:
             e.ignore()
             return
-        self.save_current()
+        if not self.save_current() and QMessageBox.question(
+                self, APP_NAME, "Your latest changes could not be saved. Quit anyway?") != QMessageBox.Yes:
+            e.ignore()
+            return
         self.engine.pause()
         self.worker.cancel = True
         self.thread.quit()

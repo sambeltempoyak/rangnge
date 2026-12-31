@@ -1,6 +1,6 @@
 """Rangnge engine's own connection to Google Drive.
 
-Used only by the engine owner (for example a dedicated Gmail such as rangnge.engine@gmail.com).
+Used only by the engine owner, on the engine account of their choice.
 - Sign-in: the standard "installed app" flow. A browser opens, the owner says yes, Google sends a
   code back to a tiny one-time web server on 127.0.0.1, and the code is exchanged for a key.
 - The long-lived key (refresh token) is kept in Windows Credential Manager, never in a file.
@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import http.server
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -42,6 +43,21 @@ class NotConnected(Exception):
 
 class Offline(Exception):
     pass
+
+
+class DriveError(RuntimeError):
+    """Google answered, but with a no. `code` is the HTTP status."""
+
+    def __init__(self, code: int, detail: str = ""):
+        super().__init__(f"Drive said {code}: {detail}")
+        self.code = code
+
+    @property
+    def no_access(self) -> bool:                  # deleted, or not shared with this account (any more)
+        return self.code in (403, 404)
+
+
+NET = (urllib.error.URLError, http.client.HTTPException, OSError)      # everything a bad connection can throw
 
 
 # ---------------------------------------------------------------- network state
@@ -100,6 +116,10 @@ class _Catch(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if "state" not in q:                          # a browser asking for an icon, for instance
+            self.send_response(404)
+            self.end_headers()
+            return
         _Catch.result = {k: v[0] for k, v in q.items()}
         ok = "code" in _Catch.result
         body = ("<html><body style='font-family:sans-serif;background:#F5F3EA;color:#342C2A;padding:40px'>"
@@ -144,7 +164,7 @@ def sign_in(client_id: str, client_secret: str, timeout_s: int = 300) -> dict:
         srv.handle_request()
     srv.server_close()
     res = _Catch.result
-    if res.get("state") != state or "code" not in res:
+    if not secrets.compare_digest(res.get("state", ""), state) or "code" not in res:
         raise RuntimeError(res.get("error") or "sign-in was cancelled or timed out")
     tok = _post("https://oauth2.googleapis.com/token", {
         "code": res["code"], "client_id": client_id, "client_secret": client_secret,
@@ -185,26 +205,38 @@ class Drive:
                 if "invalid_grant" in str(e):
                     raise NotConnected("The engine's Google sign-in expired; connect again.") from e
                 raise
-            except urllib.error.URLError as e:
+            except NET as e:
                 raise Offline() from e
             self._tok, self._exp = t["access_token"], time.time() + t.get("expires_in", 3600) - 120
         return self._tok
 
-    def _req(self, method, url, data=None, headers=None, raw=False):
-        h = {"Authorization": f"Bearer {self.token()}", **(headers or {})}
-        sep = "&" if "?" in url else "?"
-        req = urllib.request.Request(url + sep + "supportsAllDrives=true", data=data, method=method, headers=h)
-        try:
-            r = urllib.request.urlopen(req, timeout=120)
-        except urllib.error.HTTPError as e:
-            raise RuntimeError(f"Drive said {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from e
-        except urllib.error.URLError as e:
-            raise Offline() from e
-        if raw:
-            return r
-        with r:
-            body = r.read()
-        return json.loads(body.decode()) if body else {}
+    def _req(self, method, url, data=None, headers=None, raw=False, tries=4):
+        url += ("&" if "?" in url else "?") + "supportsAllDrives=true"
+        for i in range(1, tries + 1):
+            req = urllib.request.Request(url, data=data, method=method,
+                                         headers={"Authorization": f"Bearer {self.token()}", **(headers or {})})
+            try:
+                r = urllib.request.urlopen(req, timeout=120)
+                if raw:
+                    return r
+                with r:
+                    body = r.read()
+                return json.loads(body.decode()) if body else {}
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", "replace")[:300]
+                busy = e.code in (429, 500, 502, 503, 504) or (e.code == 403 and "ateLimitExceeded" in detail)
+                if e.code == 401:
+                    self._exp = 0                 # the hour-long key ran out early: ask for a new one
+                elif not busy:
+                    raise DriveError(e.code, detail) from e
+                if i == tries:
+                    raise DriveError(e.code, detail) from e
+            except NET as e:
+                if i == tries:
+                    raise Offline() from e
+            time.sleep(self.pause * 2 ** (i - 1) + secrets.randbelow(100) / 1000 * self.pause)
+
+    pause = 1.0                                   # seconds before the second try, then 2, then 4
 
     def find_orders(self, state: str = "queued") -> list[dict]:
         q = (f"properties has {{ key='rangnge_engine' and value='{self.email}' }} and "
@@ -212,7 +244,7 @@ class Drive:
         out, page = [], ""
         while True:
             url = (f"{API}/files?q={urllib.parse.quote(q)}&corpora=allDrives&includeItemsFromAllDrives=true"
-                   "&fields=nextPageToken,files(id,name,modifiedTime,owners(displayName,emailAddress),properties)"
+                   "&fields=nextPageToken,files(id,name,modifiedTime,owners(displayName,emailAddress),driveId,lastModifyingUser(displayName,emailAddress),properties)"
                    + (f"&pageToken={page}" if page else ""))
             r = self._req("GET", url)
             out += r.get("files", [])
@@ -221,33 +253,63 @@ class Drive:
                 return out
 
     def meta(self, fid: str) -> dict:
-        return self._req("GET", f"{API}/files/{fid}?fields=id,name,size,mimeType,modifiedTime,properties")
+        return self._req("GET", f"{API}/files/{fid}?fields=id,name,size,md5Checksum,mimeType,trashed,driveId,owners(displayName,emailAddress),properties")
 
     def read_text(self, fid: str) -> str:
-        with self._req("GET", f"{API}/files/{fid}?alt=media", raw=True) as r:
-            return r.read().decode("utf-8")
+        for i in range(3):
+            try:
+                with self._req("GET", f"{API}/files/{fid}?alt=media", raw=True) as r:
+                    return r.read().decode("utf-8")
+            except (http.client.HTTPException, OSError) as e:      # cut off in the middle
+                if i == 2:
+                    raise Offline() from e
 
     def read_json(self, fid: str) -> dict:
         return json.loads(self.read_text(fid))
 
     def download(self, fid: str, dest: Path, on_progress: Callable[[float], None] | None = None,
                  is_cancelled: Callable[[], bool] = lambda: False) -> int:
-        size = int(self.meta(fid).get("size") or 0)
+        """Fetch a file whole. A cut connection is picked up where it stopped, and the result is checked."""
+        m = self.meta(fid)
+        size, md5 = int(m.get("size") or 0), m.get("md5Checksum")
         tmp = dest.with_name(dest.name + ".part")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        done = 0
-        with self._req("GET", f"{API}/files/{fid}?alt=media", raw=True) as r, open(tmp, "wb") as fh:
+        free = shutil.disk_usage(dest.parent).free
+        if size and free < size + (1 << 28):
+            raise RuntimeError(f"not enough room on this laptop: the recording needs {size >> 20} MB, {free >> 20} MB is free")
+        tmp.unlink(missing_ok=True)
+        done, stuck, h = 0, 0, hashlib.md5(usedforsecurity=False)
+        with open(tmp, "wb") as fh:
             while True:
-                if is_cancelled():
-                    raise InterruptedError()
-                b = r.read(1 << 18)
-                if not b:
+                before = done
+                try:
+                    with self._req("GET", f"{API}/files/{fid}?alt=media", raw=True, headers={"Range": f"bytes={done}-"} if done else {}) as r:
+                        if done and r.status != 206:          # the server starts over, so do we
+                            fh.seek(0)
+                            fh.truncate()
+                            done, h = 0, hashlib.md5(usedforsecurity=False)
+                        while b := r.read(1 << 18):
+                            if is_cancelled():
+                                raise InterruptedError()
+                            fh.write(b)
+                            h.update(b)
+                            done += len(b)
+                            if on_progress and size:
+                                on_progress(min(1.0, done / size))
+                except InterruptedError:
+                    raise
+                except NET:
+                    pass
+                if done >= size:
                     break
-                fh.write(b)
-                done += len(b)
-                if on_progress and size:
-                    on_progress(done / size)
-        tmp.replace(dest)
+                stuck = 0 if done > before else stuck + 1
+                if stuck >= 3:
+                    raise Offline()
+                time.sleep(self.pause * (1 + stuck))
+        if (size and done != size) or (md5 and h.hexdigest() != md5):
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError("the recording did not arrive whole; press Sync to fetch it again")
+        os.replace(tmp, dest)
         return done
 
     def update_text(self, fid: str, text: str, mime: str = "text/plain"):
